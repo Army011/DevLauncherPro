@@ -1631,13 +1631,13 @@ const HTML_UI = `
                             <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:4px;">
                                 <div style="font-size:0.76rem; color:#7dd3fc; font-weight:600; margin-bottom:6px;">💬 แจ้งเตือน Discord (Tunnel + Crash Alert) & 🔒 PIN ระยะไกล</div>
                                 <div style="display:flex; flex-direction:column; gap:6px;">
-                                    <input type="password" id="discordWebhookInput" placeholder="วาง Discord Webhook URL (https://discord.com/api/webhooks/...)" style="width:100%; padding:6px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-main); color:white; font-size:0.78rem;">
+                                    <input type="password" id="discordWebhookInput" placeholder="วาง Discord Webhook URL แล้วกด Enter เพื่อบันทึก..." onkeydown="if(event.key==='Enter') saveRemoteSettings(true)" style="width:100%; padding:6px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-main); color:white; font-size:0.78rem;">
                                     <label style="display:flex; align-items:center; gap:6px; font-size:0.76rem; color:#cbd5e1; cursor:pointer;">
                                         <input type="checkbox" id="crashAlertCheck" checked> 🚨 ส่งแจ้งเตือนเข้า Discord ทันทีเมื่อ Server ล่มกะทันหัน (Crash Alert)
                                     </label>
                                     <div style="display:flex; gap:6px;">
-                                        <input type="text" id="tunnelPinInput" maxlength="10" placeholder="ตั้งรหัส PIN (เมื่อเปิดผ่านเน็ต)" style="flex:1; padding:6px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-main); color:white; font-size:0.78rem;">
-                                        <button class="btn btn-primary" style="padding:5px 10px;" onclick="saveRemoteSettings()">💾 บันทึก</button>
+                                        <input type="text" id="tunnelPinInput" maxlength="10" placeholder="ตั้งรหัส PIN (เมื่อเปิดผ่านเน็ต)" onkeydown="if(event.key==='Enter') saveRemoteSettings(false)" style="flex:1; padding:6px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-main); color:white; font-size:0.78rem;">
+                                        <button class="btn btn-primary" style="padding:5px 10px;" onclick="saveRemoteSettings(false)">💾 บันทึก</button>
                                         <button class="btn btn-ghost" style="padding:5px 10px;" onclick="testDiscordWebhook()">🔔 เทส</button>
                                     </div>
                                 </div>
@@ -2022,20 +2022,20 @@ const HTML_UI = `
         function toggleSplitView() {
             isSplitView = !isSplitView;
             const pane2 = document.getElementById('secondaryTermPane');
-            const btn = document.getElementById('btnSplitView');
-            pane2.style.display = isSplitView ? 'flex' : 'none';
-            btn.classList.toggle('active', isSplitView);
-            btn.style.borderColor = isSplitView ? 'var(--accent)' : 'var(--border)';
-            btn.style.color = isSplitView ? 'var(--accent)' : 'var(--text-main)';
-
-            if (isSplitView) {
-                populateSecondarySelect();
-                if (!secondaryActiveId && commands.length > 0) {
-                    const otherCmd = commands.find(c => c.id !== activeId) || commands[0];
-                    secondaryActiveId = otherCmd.id;
-                    document.getElementById('secondaryTermSelect').value = secondaryActiveId;
-                }
-                renderTerminalNow();
+        async function saveRemoteSettings(autoTestDiscord = false) {
+            const discordWebhook = document.getElementById('discordWebhookInput').value.trim();
+            const tunnelPin = document.getElementById('tunnelPinInput').value.trim();
+            const crashAlert = document.getElementById('crashAlertCheck').checked;
+            await fetch('/api/settings/remote', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ discordWebhook, tunnelPin, crashAlert })
+            });
+            showToast('💾 บันทึกการตั้งค่า Discord และ PIN เรียบร้อยแล้ว');
+            await syncData();
+            if (autoTestDiscord && discordWebhook) {
+                const res = await fetch('/api/discord/test', { method: 'POST' });
+                const data = await res.json();
+                showToast(data.message);
             }
         }
 
