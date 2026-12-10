@@ -1869,13 +1869,17 @@ const HTML_UI = `
             <div style="display:flex; gap:8px;">
                 <div class="field" style="flex:1;">
                     <label>เส้นทาง Tunnel (/ชื่อโปรเจกต์)</label>
-                    <input type="text" id="inp-proj-slug" placeholder="เช่น transport-v8">
+                    <input type="text" id="inp-proj-slug" placeholder="เช่น transport-v8" oninput="updateProjSlugPreview()">
                 </div>
                 <div class="field" style="flex:1.2;">
-                    <label>URL เว็บโปรเจกต์ (Local)</label>
-                    <input type="text" id="inp-proj-weburl" placeholder="http://localhost:3000">
+                    <label style="display:flex; justify-content:space-between; align-items:center;">
+                        <span>URL เว็บโปรเจกต์ (Local)</span>
+                        <select id="sel-proj-cmd-url" onchange="if(this.value) document.getElementById('inp-proj-weburl').value = this.value;" style="width:auto; padding:1px 4px; font-size:0.7rem; background:var(--bg-card); color:#38bdf8; border:1px solid var(--border); border-radius:4px; display:none;"></select>
+                    </label>
+                    <input type="text" id="inp-proj-weburl" placeholder="http://localhost:3000" oninput="updateProjSlugPreview()">
                 </div>
             </div>
+            <div id="projSlugPreviewBox" style="background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.25); border-radius:7px; padding:7px 10px; margin-bottom:10px; font-size:0.76rem; color:#7dd3fc;"></div>
             <div class="field">
                 <label>โฟลเดอร์โปรเจกต์ (Path)</label>
                 <div style="display:flex; gap:6px;">
@@ -2822,9 +2826,43 @@ const HTML_UI = `
             const rawName = document.getElementById('inp-proj-name').value;
             const slug = rawName.toLowerCase().trim().replace(/[^a-z0-9ก-๙_-]+/g, '-').replace(/^-+|-+$/g, '');
             document.getElementById('inp-proj-slug').value = slug;
+            updateProjSlugPreview();
+        }
+
+        function updateProjSlugPreview() {
+            const box = document.getElementById('projSlugPreviewBox');
+            if (!box) return;
+            const editId = document.getElementById('edit-proj-id').value;
+            const rawSlug = document.getElementById('inp-proj-slug').value.trim().toLowerCase().replace(/^\/+/, '');
+            const webUrl = document.getElementById('inp-proj-weburl').value.trim();
+            const baseDomain = currentTunnelUrl || 'https://xxxx.trycloudflare.com';
+
+            if (!rawSlug) {
+                box.style.borderColor = 'rgba(245, 158, 11, 0.35)';
+                box.style.background = 'rgba(245, 158, 11, 0.08)';
+                box.innerHTML = '⚠️ กรุณาระบุชื่อเส้นทาง <code>/slug</code> เช่น <code>my-web</code>';
+                return;
+            }
+            if (rawSlug === 'api') {
+                box.style.borderColor = 'rgba(239, 68, 68, 0.45)';
+                box.style.background = 'rgba(239, 68, 68, 0.12)';
+                box.innerHTML = '❌ <strong>ห้ามใช้ชื่อ "/api"</strong> เพราะจะชนกับระบบหลังบ้านของ DevLauncher Pro กรุณาเปลี่ยนเป็นชื่ออื่น';
+                return;
+            }
+            const isDup = (config.projects || []).some(p => p.id !== editId && p.slug && p.slug.toLowerCase() === rawSlug);
+            if (isDup) {
+                box.style.borderColor = 'rgba(239, 68, 68, 0.45)';
+                box.style.background = 'rgba(239, 68, 68, 0.12)';
+                box.innerHTML = \`❌ ชื่อเส้นทาง <code>/\${rawSlug}</code> ซ้ำกับโปรเจกต์อื่นที่มีอยู่แล้ว กรุณาเปลี่ยนชื่อใหม่\`;
+                return;
+            }
+            box.style.borderColor = 'rgba(56, 189, 248, 0.25)';
+            box.style.background = 'rgba(56, 189, 248, 0.08)';
+            box.innerHTML = \`🔗 ลิงก์ตัวอย่าง: <strong style="color:#38bdf8;">\${baseDomain}/\${rawSlug}/</strong> \${webUrl ? \`<span style="color:var(--text-muted);">→ \${webUrl}</span>\` : '<span style="color:#fbbf24;">(ยังไม่ใส่ URL Local)</span>'}\`;
         }
 
         function openProjectModal(isEdit = false) {
+            const urlSel = document.getElementById('sel-proj-cmd-url');
             if (isEdit) {
                 const activeProj = config.projects.find(p => p.id === config.activeProjectId) || config.projects[0];
                 document.getElementById('projModalTitle').textContent = 'ตั้งค่าโปรเจกต์';
@@ -2835,6 +2873,14 @@ const HTML_UI = `
                 document.getElementById('inp-proj-dir').value = activeProj.rootDir || './';
                 document.getElementById('inp-proj-desc').value = activeProj.description || '';
                 document.getElementById('btnDeleteProjInModal').style.display = config.projects.length > 1 ? 'inline-flex' : 'none';
+
+                const cmdUrls = (activeProj.commands || []).filter(c => c.url && c.url.startsWith('http'));
+                if (urlSel && cmdUrls.length > 0) {
+                    urlSel.style.display = 'inline-block';
+                    urlSel.innerHTML = '<option value="">⚡ เลือกจากคำสั่ง</option>' + cmdUrls.map(c => \`<option value="\${c.url}">\${c.name} (\${c.url})</option>\`).join('');
+                } else if (urlSel) {
+                    urlSel.style.display = 'none';
+                }
             } else {
                 document.getElementById('projModalTitle').textContent = 'เพิ่มโปรเจกต์ใหม่';
                 document.getElementById('edit-proj-id').value = '';
@@ -2844,7 +2890,9 @@ const HTML_UI = `
                 document.getElementById('inp-proj-dir').value = './';
                 document.getElementById('inp-proj-desc').value = '';
                 document.getElementById('btnDeleteProjInModal').style.display = 'none';
+                if (urlSel) urlSel.style.display = 'none';
             }
+            updateProjSlugPreview();
             document.getElementById('projectModal').classList.add('show');
         }
 
@@ -2908,11 +2956,14 @@ const HTML_UI = `
         async function saveProjectForm() {
             const id = document.getElementById('edit-proj-id').value;
             const name = document.getElementById('inp-proj-name').value.trim();
-            const slug = document.getElementById('inp-proj-slug').value.trim();
+            const slug = document.getElementById('inp-proj-slug').value.trim().toLowerCase().replace(/^\/+/, '');
             const webUrl = document.getElementById('inp-proj-weburl').value.trim();
             const rootDir = document.getElementById('inp-proj-dir').value.trim() || './';
             const description = document.getElementById('inp-proj-desc').value.trim();
             if (!name) return showToast('กรุณากรอกชื่อโปรเจกต์');
+            if (slug === 'api') return showToast('❌ ห้ามใช้ชื่อเส้นทาง "/api"');
+            const isDup = (config.projects || []).some(p => p.id !== id && p.slug && p.slug.toLowerCase() === slug);
+            if (slug && isDup) return showToast(\`❌ เส้นทาง "/\${slug}" ซ้ำกับโปรเจกต์อื่น\`);
 
             await fetch('/api/project/save', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
