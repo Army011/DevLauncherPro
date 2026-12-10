@@ -109,7 +109,7 @@ function loadConfig() {
         });
         return raw;
     } catch (e) {
-        return { activeProjectId: 'proj_default', settings: { discordWebhook: '', tunnelPin: '', crashAlert: true }, projects: [{ id: 'proj_default', name: 'โปรเจกต์หลัก', slug: 'default', webUrl: '', rootDir: './', description: '', commands: [] }] };
+        return { activeProjectId: 'proj_default', settings: { discordWebhook: '', tunnelPin: '', crashAlert: true, setupCompleted: true, autoStartTunnel: false }, projects: [{ id: 'proj_default', name: 'โปรเจกต์หลัก', slug: 'default', webUrl: '', rootDir: './', description: '', commands: [] }] };
     }
 }
 
@@ -132,7 +132,7 @@ function getProjectBasePath(proj) {
 
 let appConfig = loadConfig();
 const runningProcesses = {};
-const manualStoppedIds = new Set(); // ติดตามคำสั่งที่ผู้ใช้กดหยุดเอง เพื่อไม่ให้แจ้งเตือน Crash Alert
+const manualStoppedIds = new Set();
 const logs = { git_console: [], tunnel_console: [] };
 const healthStatus = {};
 const dbServicesStatus = { MySQL: false, PostgreSQL: false, MongoDB: false, Redis: false, Docker: false };
@@ -1631,7 +1631,7 @@ const HTML_UI = `
                             <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:4px;">
                                 <div style="font-size:0.76rem; color:#7dd3fc; font-weight:600; margin-bottom:6px;">💬 แจ้งเตือน Discord (Tunnel + Crash Alert) & 🔒 PIN ระยะไกล</div>
                                 <div style="display:flex; flex-direction:column; gap:6px;">
-                                    <input type="password" id="discordWebhookInput" placeholder="วาง Discord Webhook URL แล้วกด Enter เพื่อบันทึก..." onkeydown="if(event.key==='Enter') saveRemoteSettings(true)" style="width:100%; padding:6px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-main); color:white; font-size:0.78rem;">
+                                    <input type="password" id="discordWebhookInput" placeholder="วาง Discord Webhook URL แล้วกด Enter เพื่อบันทึกและทดสอบ..." onkeydown="if(event.key==='Enter') saveRemoteSettings(true)" style="width:100%; padding:6px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-main); color:white; font-size:0.78rem;">
                                     <label style="display:flex; align-items:center; gap:6px; font-size:0.76rem; color:#cbd5e1; cursor:pointer;">
                                         <input type="checkbox" id="crashAlertCheck" checked> 🚨 ส่งแจ้งเตือนเข้า Discord ทันทีเมื่อ Server ล่มกะทันหัน (Crash Alert)
                                     </label>
@@ -2022,21 +2022,18 @@ const HTML_UI = `
         function toggleSplitView() {
             isSplitView = !isSplitView;
             const pane2 = document.getElementById('secondaryTermPane');
-        async function saveRemoteSettings(autoTestDiscord = false) {
-            const discordWebhook = document.getElementById('discordWebhookInput').value.trim();
-            const tunnelPin = document.getElementById('tunnelPinInput').value.trim();
-            const crashAlert = document.getElementById('crashAlertCheck').checked;
-            await fetch('/api/settings/remote', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ discordWebhook, tunnelPin, crashAlert })
-            });
-            showToast('💾 บันทึกการตั้งค่า Discord และ PIN เรียบร้อยแล้ว');
-            await syncData();
-            if (autoTestDiscord && discordWebhook) {
-                const res = await fetch('/api/discord/test', { method: 'POST' });
-                const data = await res.json();
-                showToast(data.message);
+            const btn = document.getElementById('btnSplitView');
+            pane2.style.display = isSplitView ? 'flex' : 'none';
+            btn.classList.toggle('active', isSplitView);
+            if (isSplitView) {
+                populateSecondarySelect();
+                if (!secondaryActiveId && commands.length > 1) {
+                    const otherCmd = commands.find(c => c.id !== activeId);
+                    secondaryActiveId = otherCmd ? otherCmd.id : commands[0].id;
+                    document.getElementById('secondaryTermSelect').value = secondaryActiveId;
+                }
             }
+            renderTerminalNow();
         }
 
         function populateSecondarySelect() {
@@ -2409,7 +2406,7 @@ const HTML_UI = `
             syncData();
         }
 
-        async function saveRemoteSettings() {
+        async function saveRemoteSettings(autoTestDiscord = false) {
             const discordWebhook = document.getElementById('discordWebhookInput').value.trim();
             const tunnelPin = document.getElementById('tunnelPinInput').value.trim();
             const crashAlert = document.getElementById('crashAlertCheck').checked;
@@ -2417,15 +2414,17 @@ const HTML_UI = `
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ discordWebhook, tunnelPin, crashAlert })
             });
-            showToast('บันทึกการตั้งค่า Discord, Crash Alert และ PIN แล้ว');
-            syncData();
+            showToast('💾 บันทึกการตั้งค่า Discord และ PIN เรียบร้อยแล้ว');
+            await syncData();
+            if (autoTestDiscord && discordWebhook) {
+                const res = await fetch('/api/discord/test', { method: 'POST' });
+                const data = await res.json();
+                showToast(data.message);
+            }
         }
 
         async function testDiscordWebhook() {
-            await saveRemoteSettings();
-            const res = await fetch('/api/discord/test', { method: 'POST' });
-            const data = await res.json();
-            showToast(data.message);
+            await saveRemoteSettings(true);
         }
 
         async function loadStartupStatus() {
@@ -2568,7 +2567,6 @@ const HTML_UI = `
             showToast(data.message);
         }
 
-        // เคลียร์พอร์ตที่ชนแล้วสั่งรันคำสั่งนั้นใหม่ทันทีในคลิกเดียว
         async function killPortAndRestart(port, cmdId) {
             showToast(\`⚡ กำลังเคลียร์พอร์ต \${port} และรันใหม่...\`);
             const res = await fetch(\`/api/kill-port?port=\${port}\`, { method: 'POST' });
@@ -3625,7 +3623,7 @@ function setupSystemTray() {
 
 server.listen(PORT, '0.0.0.0', () => {
     console.log(`💻 DevLauncher Pro พร้อมใช้งานที่ http://localhost:${PORT}`);
-    
+
     const proj = getActiveProject(appConfig);
     if (proj && proj.commands) {
         proj.commands.forEach(c => {
