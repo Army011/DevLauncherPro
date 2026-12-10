@@ -1892,6 +1892,23 @@ const HTML_UI = `
         </div>
     </div>
 
+    <!-- Popup เลือกโฟลเดอร์บนหน้าเว็บ (ใช้ได้ทั้ง Ubuntu Server, Linux, Windows Web) -->
+    <div class="modal-backdrop" id="webFolderBrowserModal" style="z-index:1100;">
+        <div class="modal-box" style="max-width:480px;">
+            <h3 style="color:#38bdf8; margin-bottom:6px;">📂 เลือกโฟลเดอร์ในเครื่อง Server</h3>
+            <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px;">
+                <button class="btn btn-ghost" style="padding:5px 9px;" onclick="loadWebDirList('..')">⬆ ขึ้น</button>
+                <button class="btn btn-ghost" style="padding:5px 9px;" onclick="loadWebDirList('~')">🏠 Home</button>
+                <input type="text" id="webBrowserCurrentPath" readonly style="flex:1; padding:6px 9px; border-radius:7px; border:1px solid var(--border); background:var(--bg-main); color:#7dd3fc; font-family:monospace; font-size:0.78rem;">
+            </div>
+            <div class="scan-check-list" id="webBrowserDirList" style="max-height:260px;"></div>
+            <div style="display:flex; gap:8px; margin-top:12px;">
+                <button class="btn btn-ghost" style="flex:1; justify-content:center;" onclick="document.getElementById('webFolderBrowserModal').classList.remove('show')">ยกเลิก</button>
+                <button class="btn btn-primary" style="flex:1.4; justify-content:center;" onclick="confirmWebSelectedFolder()">✅ เลือกโฟลเดอร์นี้</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Popup ยืนยันก่อนเพิ่มคำสั่งอัตโนมัติหลังสแกนโปรเจกต์ -->
     <div class="modal-backdrop" id="autoScanConfirmModal">
         <div class="modal-box" style="max-width:490px;">
@@ -2843,7 +2860,49 @@ const HTML_UI = `
                         autoFillProjSlug();
                     }
                 }
-            } else if (data.message) showToast(data.message);
+            } else {
+                const startPath = document.getElementById('inp-proj-dir').value.trim() || './';
+                document.getElementById('webFolderBrowserModal').classList.add('show');
+                loadWebDirList(startPath);
+            }
+        }
+
+        let currentBrowsingAbsPath = '';
+        async function loadWebDirList(targetDir) {
+            let queryPath = targetDir;
+            if (targetDir === '..' && currentBrowsingAbsPath) {
+                queryPath = currentBrowsingAbsPath + '/..';
+            }
+            const res = await fetch(\`/api/fs/dirs?path=\${encodeURIComponent(queryPath)}\`);
+            const data = await res.json();
+            if (!data.success) return showToast(data.message || 'เปิดโฟลเดอร์ไม่ได้');
+            currentBrowsingAbsPath = data.currentPath;
+            document.getElementById('webBrowserCurrentPath').value = data.currentPath;
+            const listEl = document.getElementById('webBrowserDirList');
+            if (!data.dirs || data.dirs.length === 0) {
+                listEl.innerHTML = '<div style="text-align:center; color:var(--text-muted); padding:20px; font-size:0.8rem;">(ไม่มีโฟลเดอร์ย่อยข้างใน)</div>';
+                return;
+            }
+            listEl.innerHTML = data.dirs.map(d => \`
+                <div class="row-item" style="cursor:pointer; margin-bottom:2px;" onclick="loadWebDirList('\${d.fullPath.replace(/\\\\/g, '\\\\\\\\').replace(/'/g, "\\\\'")}')">
+                    <span style="color:#f8fafc; font-weight:600;">📁 \${d.name}</span>
+                    <span style="color:var(--text-muted); font-size:0.75rem;">เปิด ›</span>
+                </div>
+            \`).join('');
+        }
+
+        function confirmWebSelectedFolder() {
+            if (!currentBrowsingAbsPath) return;
+            document.getElementById('inp-proj-dir').value = currentBrowsingAbsPath;
+            if (!document.getElementById('inp-proj-name').value.trim()) {
+                const folderName = currentBrowsingAbsPath.split(/[\\\\/]/).filter(Boolean).pop();
+                if (folderName) {
+                    document.getElementById('inp-proj-name').value = folderName;
+                    autoFillProjSlug();
+                }
+            }
+            document.getElementById('webFolderBrowserModal').classList.remove('show');
+            showToast('เลือกโฟลเดอร์แล้ว');
         }
 
         async function saveProjectForm() {
@@ -3481,7 +3540,24 @@ const server = http.createServer((req, res) => {
             });
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ path: '', message: 'ปุ่มเลือกโฟลเดอร์ใช้ได้ในโหมด .exe' }));
+        return res.end(JSON.stringify({ path: '', useWebBrowser: true }));
+    }
+    if (url.pathname === '/api/fs/dirs' && req.method === 'GET') {
+        let reqPath = url.searchParams.get('path') || './';
+        if (reqPath === '~') reqPath = os.homedir();
+        const resolved = path.resolve(BASE_DIR, reqPath);
+        try {
+            const entries = fs.readdirSync(resolved, { withFileTypes: true });
+            const dirs = entries
+                .filter(e => e.isDirectory() && e.name !== 'node_modules' && !e.name.startsWith('.'))
+                .map(e => ({ name: e.name, fullPath: path.join(resolved, e.name) }))
+                .sort((a, b) => a.name.localeCompare(b.name));
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ success: true, currentPath: resolved, dirs }));
+        } catch (e) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ success: false, message: 'ไม่สามารถเข้าถึงโฟลเดอร์นี้ได้: ' + e.message }));
+        }
     }
     if (url.pathname === '/api/project/inspect' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
