@@ -1,0 +1,23 @@
+{
+  "name": "dev-launcher-pro",
+  "version": "1.0.0",
+  "description": "DevLauncher Pro - Hybrid Desktop & Web Command Launcher",
+  "main": "launcher.js",
+  "scripts": {
+    "start": "electron .",
+    "web": "node launcher.js",
+    "build-exe": "electron-builder --win portable"
+  },
+  "build": {
+    "appId": "com.mydev.devlauncherpro",
+    "productName": "DevLauncher Pro",
+    "win": {
+      "target": "portable",
+      "signAndEditExecutable": false
+    }
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  }
+}
