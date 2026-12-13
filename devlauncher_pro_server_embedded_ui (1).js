@@ -852,17 +852,18 @@ const HTML_UI = String.raw`<!DOCTYPE html>
     .desktop-tools-bar, .desktop-only { display: none !important; }
     .proj-bar { flex: 1; min-width: 0; justify-content: flex-end; }
     .proj-bar select { width: 100%; max-width: 190px; font-size: 13px; padding: 6px 8px; }
-    .container { padding: 10px 10px; gap: 10px; width: 100%; }
-    .panel { padding: 10px; border-radius: 10px; width: 100%; min-width: 0; }
+    .container { padding: 8px; gap: 8px; width: 100%; }
+    .panel { padding: 9px; border-radius: 10px; width: 100%; max-width: 100%; min-width: 0; overflow: hidden; }
     .cmd-list { max-height: none; }
-    .log-box { height: 48vh !important; font-size: 12px; padding: 8px; }
+    .log-box { height: 38vh !important; font-size: 11px; padding: 8px; white-space: pre; overflow-x: auto; max-width: 100%; }
     .mobile-nav { display: flex !important; }
     .mobile-hidden { display: none !important; }
     footer { display: none !important; }
     .modal { padding: 14px; max-height: 90vh; }
-    button { padding: 8px 10px; font-size: 13px; }
-    .term-tabs { gap: 4px; }
-    .term-tab { padding: 5px 8px; font-size: 12px; }
+    button { padding: 7px 9px; font-size: 12.5px; }
+    .term-tabs { gap: 4px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .term-tabs::-webkit-scrollbar { display: none; }
+    .term-tab { padding: 5px 8px; font-size: 11.5px; flex-shrink: 0; }
   }
 
   .mobile-nav {
@@ -974,12 +975,14 @@ const HTML_UI = String.raw`<!DOCTYPE html>
     border-radius: 8px;
     padding: 10px;
     height: 360px;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
     overflow-y: auto;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 12.5px;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    word-break: break-word;
+    line-height: 1.45;
+    white-space: pre;
     color: #e2e8f0;
   }
   .log-box a { color: var(--accent); text-decoration: underline; }
@@ -1204,19 +1207,19 @@ const HTML_UI = String.raw`<!DOCTYPE html>
       </div>
 
       <div id="interactiveTermSection" style="display:none;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;flex-wrap:wrap;gap:6px;background:#0a0f1c;padding:7px 10px;border-radius:8px;border:1px solid var(--border);">
-          <span id="termCwdDisplay" style="color:var(--accent);font-weight:700;word-break:break-all;font-size:11.5px;">📂 -</span>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;">
-            <button style="padding:4px 8px;font-size:11px;" onclick="quickCdRoot()">🌐 Root</button>
-            <button style="padding:4px 8px;font-size:11px;" onclick="quickCdProject()">📁 โปรเจกต์</button>
-            <button style="padding:4px 8px;font-size:11px;" onclick="clearActiveTermLog()">🧹 ล้าง</button>
-            <button class="danger" style="padding:4px 8px;font-size:11px;" onclick="stopActiveTermProc()">⏹ หยุด</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11.5px;flex-wrap:wrap;gap:5px;background:#0a0f1c;padding:6px 8px;border-radius:8px;border:1px solid var(--border);">
+          <span id="termCwdDisplay" style="color:var(--accent);font-weight:700;word-break:break-all;font-size:11px;max-width:100%;">📂 -</span>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">
+            <button style="padding:4px 7px;font-size:11px;" onclick="quickCdRoot()">🌐 Root</button>
+            <button style="padding:4px 7px;font-size:11px;" onclick="quickCdProject()">📁 โปรเจกต์</button>
+            <button style="padding:4px 7px;font-size:11px;" onclick="clearActiveTermLog()">🧹 ล้าง</button>
+            <button class="danger" style="padding:4px 7px;font-size:11px;" onclick="stopActiveTermProc()">⏹ หยุด</button>
           </div>
         </div>
 
         <div class="quick-chips" id="termQuickChips"></div>
 
-        <div class="log-box" id="interactiveLogBox" style="height:340px;"></div>
+        <div class="log-box" id="interactiveLogBox" style="height:300px;"></div>
 
         <div class="quick-chips" style="margin-top:6px;">
           <button type="button" class="chip-btn" onclick="termHistoryStep(-1)">⬆️</button>
@@ -1227,9 +1230,9 @@ const HTML_UI = String.raw`<!DOCTYPE html>
           <button type="button" class="chip-btn" onclick="sendTermStdin()">⌨️ Stdin</button>
         </div>
 
-        <div style="display:flex;gap:6px;margin-top:6px;">
-          <input type="text" id="termCmdInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="พิมพ์คำสั่ง..." style="flex:1;min-width:0;font-size:14px;padding:9px 10px;font-family:monospace;" onkeydown="handleTermKey(event)">
-          <button class="primary" style="padding:9px 14px;font-size:14px;flex-shrink:0;" onclick="sendTermCommand()">▶ รัน</button>
+        <div style="display:flex;gap:6px;margin-top:6px;width:100%;">
+          <input type="text" id="termCmdInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="พิมพ์คำสั่ง..." style="flex:1;min-width:0;width:100%;font-size:13.5px;padding:8px 10px;font-family:monospace;" onkeydown="handleTermKey(event)">
+          <button class="primary" style="padding:8px 12px;font-size:13.5px;flex-shrink:0;" onclick="sendTermCommand()">▶ รัน</button>
         </div>
       </div>
     </div>
