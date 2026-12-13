@@ -291,6 +291,7 @@ function startCommandProcess(projectId, cmdId) {
     cwd,
     shell: true,
     detached: !IS_WIN,
+    stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, FORCE_COLOR: '0' }
   });
   state.proc = child;
@@ -2050,12 +2051,21 @@ async function stopActiveTermProc() {
 // ============================================================================
 async function startSingleCmd(cmdId) {
   const proj = getActiveProject();
+  if (!proj) return;
   selectCommand(cmdId);
+  cmdStatusMap[cmdId] = 'running';
+  renderCommands();
   if (window.innerWidth <= 768) {
     setMobileTab('term');
     switchRightMode('cmd');
   }
-  await api('/api/cmd/start', 'POST', { projectId: proj.id, cmdId });
+  const res = await api('/api/cmd/start', 'POST', { projectId: proj.id, cmdId });
+  if (!res || !res.ok) {
+    cmdStatusMap[cmdId] = 'stopped';
+    cmdLogsMap[cmdId] = (cmdLogsMap[cmdId] || '') + '\n❌ ไม่สามารถรันคำสั่งได้: ' + (res?.error || 'Server error') + '\n';
+    renderCommands();
+    renderLogs();
+  }
 }
 
 async function stopSingleCmd(cmdId) {
@@ -2673,8 +2683,15 @@ async function pollSystemStatus() {
 
   if (res.health) {
     Object.assign(cmdHealthMap, res.health);
-    renderCommands();
   }
+  if (res.statuses) {
+    Object.assign(cmdStatusMap, res.statuses);
+  }
+  if (res.logs && selectedCmdId && res.logs[selectedCmdId]) {
+    cmdLogsMap[selectedCmdId] = res.logs[selectedCmdId];
+    renderLogs();
+  }
+  renderCommands();
 }
 
 checkBootAuth();
@@ -2917,6 +2934,13 @@ const server = http.createServer(async (req, res) => {
     );
 
     const health = {};
+    const statuses = {};
+    const logs = {};
+    for (const [k, v] of runningProcs.entries()) {
+      statuses[k] = v.status;
+      logs[k] = v.logs;
+    }
+
     const proj = appConfig.projects.find((p) => p.id === body.projectId);
     if (proj) {
       await Promise.all(
@@ -2926,7 +2950,7 @@ const server = http.createServer(async (req, res) => {
       );
     }
 
-    return sendJson(res, 200, { ok: true, totalMemGb, usedMemGb, cpuLoad, ports, health });
+    return sendJson(res, 200, { ok: true, totalMemGb, usedMemGb, cpuLoad, ports, health, statuses, logs });
   }
 
   // DevOps Tools: Inspect, Docs, Env, HTTP Tester, Git
