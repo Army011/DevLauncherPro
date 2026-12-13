@@ -92,7 +92,7 @@ let appConfig = loadConfig();
 // ============================================================================
 // 2. ระบบยืนยันตัวตนและจัดการ Session (OS-Aware Security Lock)
 // ============================================================================
-const activeSessions = new Map(); // token -> { createdAt, sudoPass }
+const activeSessions = new Map();
 
 function createSessionToken(sudoPass = '') {
   const token = crypto.randomBytes(32).toString('hex');
@@ -171,7 +171,6 @@ sys.exit(0 if retval == 0 else 1)
     child.stdin.end();
     child.on('close', (code) => {
       if (code === 0) return resolve(true);
-      // Fallback via su
       const su = spawn('su', ['-c', 'true', user], { stdio: ['pipe', 'ignore', 'ignore'] });
       su.stdin.write(password + '\n');
       su.stdin.end();
@@ -191,7 +190,7 @@ sys.exit(0 if retval == 0 else 1)
 // ============================================================================
 // 3. ระบบจัดการ Process, SSE Logs, Health Check & Discord Webhook
 // ============================================================================
-const runningProcs = new Map(); // cmdId -> { proc, logs, status, manualStop, startTime }
+const runningProcs = new Map();
 const sseClients = new Set();
 
 function broadcastSSE(event, data) {
@@ -339,7 +338,7 @@ function stopCommandProcess(cmdId) {
 }
 
 function stopAllProcesses() {
-  for (const [cmdId, state] of runningProcs.entries()) {
+  for (const [, state] of runningProcs.entries()) {
     if (state && state.proc) {
       state.manualStop = true;
       killProcessTree(state.proc);
@@ -360,9 +359,19 @@ function createInteractiveSession(cwd, scope = 'system', sudoPass = '') {
     cwd: startCwd,
     scope,
     sudoPass,
+    logs: `🛡️ System-Wide Terminal พร้อมใช้งาน (${startCwd})\nพิมพ์คำสั่งด้านล่างหรือแตะปุ่มคำสั่งด่วนด้านบน\n`,
     activeProc: null
   });
   return { id, cwd: startCwd };
+}
+
+function appendTermLog(termId, text) {
+  const sess = interactiveTerms.get(termId);
+  if (sess) {
+    sess.logs = (sess.logs || '') + text;
+    if (sess.logs.length > 80000) sess.logs = sess.logs.slice(-60000);
+  }
+  broadcastSSE('term_data', { termId, text });
 }
 
 function runInteractiveCommand(termId, command, sessionToken = '') {
@@ -375,14 +384,13 @@ function runInteractiveCommand(termId, command, sessionToken = '') {
   if (sess.activeProc) {
     try {
       sess.activeProc.stdin.write(command + '\n');
-      broadcastSSE('term_data', { termId, text: command + '\n' });
-      return { ok: true };
+      appendTermLog(termId, command + '\n');
+      return { ok: true, logs: sess.logs };
     } catch (e) {}
   }
 
-  broadcastSSE('term_data', { termId, text: `\n${sess.cwd}> ${trimmed}\n` });
+  appendTermLog(termId, `\n${sess.cwd}> ${trimmed}\n`);
 
-  // Handle cd command natively
   if (/^cd(\s+.*)?$/i.test(trimmed)) {
     let target = trimmed.replace(/^cd\s*/i, '').trim();
     if ((target.startsWith('"') && target.endsWith('"')) || (target.startsWith("'") && target.endsWith("'"))) {
@@ -400,12 +408,11 @@ function runInteractiveCommand(termId, command, sessionToken = '') {
       sess.cwd = target;
       broadcastSSE('term_cwd', { termId, cwd: sess.cwd });
     } else {
-      broadcastSSE('term_data', { termId, text: `❌ ไม่พบโฟลเดอร์: ${target}\n` });
+      appendTermLog(termId, `❌ ไม่พบโฟลเดอร์: ${target}\n`);
     }
-    return { ok: true, cwd: sess.cwd };
+    return { ok: true, cwd: sess.cwd, logs: sess.logs };
   }
 
-  // Handle Windows drive switching (e.g., D:)
   if (IS_WIN && /^[a-zA-Z]:$/.test(trimmed)) {
     const driveRoot = trimmed.toUpperCase() + '\\';
     if (fs.existsSync(driveRoot)) {
@@ -413,9 +420,9 @@ function runInteractiveCommand(termId, command, sessionToken = '') {
       sess.cwd = driveRoot;
       broadcastSSE('term_cwd', { termId, cwd: sess.cwd });
     } else {
-      broadcastSSE('term_data', { termId, text: `❌ ไม่พบไดรฟ์: ${driveRoot}\n` });
+      appendTermLog(termId, `❌ ไม่พบไดรฟ์: ${driveRoot}\n`);
     }
-    return { ok: true, cwd: sess.cwd };
+    return { ok: true, cwd: sess.cwd, logs: sess.logs };
   }
 
   let execCmd = trimmed;
@@ -442,20 +449,20 @@ function runInteractiveCommand(termId, command, sessionToken = '') {
     } catch (e) {}
   }
 
-  child.stdout.on('data', (d) => broadcastSSE('term_data', { termId, text: d.toString() }));
-  child.stderr.on('data', (d) => broadcastSSE('term_data', { termId, text: d.toString() }));
+  child.stdout.on('data', (d) => appendTermLog(termId, d.toString()));
+  child.stderr.on('data', (d) => appendTermLog(termId, d.toString()));
   child.on('close', (code) => {
     sess.activeProc = null;
     if (code !== 0 && code !== null) {
-      broadcastSSE('term_data', { termId, text: `[Exit Code: ${code}]\n` });
+      appendTermLog(termId, `[Exit Code: ${code}]\n`);
     }
   });
   child.on('error', (err) => {
     sess.activeProc = null;
-    broadcastSSE('term_data', { termId, text: `❌ Error: ${err.message}\n` });
+    appendTermLog(termId, `❌ Error: ${err.message}\n`);
   });
 
-  return { ok: true };
+  return { ok: true, logs: sess.logs };
 }
 
 function stopInteractiveProc(termId) {
@@ -463,7 +470,7 @@ function stopInteractiveProc(termId) {
   if (sess && sess.activeProc) {
     killProcessTree(sess.activeProc);
     sess.activeProc = null;
-    broadcastSSE('term_data', { termId, text: '\n^C (หยุดคำสั่งแล้ว)\n' });
+    appendTermLog(termId, '\n^C (หยุดคำสั่งแล้ว)\n');
   }
   return { ok: true };
 }
@@ -473,7 +480,7 @@ function stopInteractiveProc(termId) {
 // ============================================================================
 let tunnelProc = null;
 let tunnelUrl = '';
-let tunnelStatus = 'stopped'; // stopped | starting | running
+let tunnelStatus = 'stopped';
 
 function notifyDiscordTunnelReady(url) {
   const activeRoutes = (appConfig.tunnelRoutes || []).filter((r) => r.enabled && r.slug);
@@ -521,7 +528,6 @@ function startCloudflareTunnel() {
   child.stderr.on('data', handleOutput);
 
   child.on('error', () => {
-    // Fallback to localtunnel if cloudflared is not installed
     const lt = spawn('npx', ['--yes', 'localtunnel', '--port', String(PORT)], { shell: true });
     tunnelProc = lt;
     lt.stdout.on('data', (c) => {
@@ -772,8 +778,11 @@ const HTML_UI = String.raw`<!DOCTYPE html>
     --purple: #a855f7;
   }
   * { box-sizing: border-box; }
-  body {
+  html, body {
     margin: 0;
+    padding: 0;
+    max-width: 100%;
+    overflow-x: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Thai", sans-serif;
     background: var(--bg);
     color: var(--text);
@@ -832,20 +841,28 @@ const HTML_UI = String.raw`<!DOCTYPE html>
     .container { grid-template-columns: 1fr; }
   }
   @media (max-width: 768px) {
-    body { padding-bottom: 106px; }
-    header { padding: 10px 12px; gap: 8px; }
-    .desktop-tools-bar { display: none !important; }
-    .proj-bar { width: 100%; justify-content: space-between; }
-    .proj-bar select { flex: 1; min-width: 140px !important; }
-    .container { padding: 10px 12px; gap: 12px; }
-    .panel { padding: 12px; }
+    body { padding-bottom: 72px; }
+    header {
+      padding: 8px 12px;
+      gap: 8px;
+      flex-wrap: nowrap;
+    }
+    .brand { font-size: 14.5px; white-space: nowrap; }
+    .brand .badge { display: none; }
+    .desktop-tools-bar, .desktop-only { display: none !important; }
+    .proj-bar { flex: 1; min-width: 0; justify-content: flex-end; }
+    .proj-bar select { width: 100%; max-width: 190px; font-size: 13px; padding: 6px 8px; }
+    .container { padding: 10px 10px; gap: 10px; width: 100%; }
+    .panel { padding: 10px; border-radius: 10px; width: 100%; min-width: 0; }
     .cmd-list { max-height: none; }
-    .log-box { height: 52vh !important; font-size: 12px; }
+    .log-box { height: 48vh !important; font-size: 12px; padding: 8px; }
     .mobile-nav { display: flex !important; }
     .mobile-hidden { display: none !important; }
-    footer { bottom: 56px; padding: 4px 12px; font-size: 11px; }
-    .modal { padding: 16px; max-height: 92vh; }
-    button { padding: 9px 12px; }
+    footer { display: none !important; }
+    .modal { padding: 14px; max-height: 90vh; }
+    button { padding: 8px 10px; font-size: 13px; }
+    .term-tabs { gap: 4px; }
+    .term-tab { padding: 5px 8px; font-size: 12px; }
   }
 
   .mobile-nav {
@@ -1041,7 +1058,6 @@ const HTML_UI = String.raw`<!DOCTYPE html>
   }
   .dir-item:hover { border-color: var(--accent); }
 
-  /* Full-App Boot Security Lock Screen */
   #bootLockOverlay {
     position: fixed;
     inset: 0;
@@ -1069,7 +1085,6 @@ const HTML_UI = String.raw`<!DOCTYPE html>
 </head>
 <body>
 
-<!-- หน้าจอล็อกความปลอดภัยตั้งแต่หน้าแรก -->
 <div id="bootLockOverlay">
   <div class="lock-card">
     <div style="font-size:38px;">🛡️</div>
@@ -1107,10 +1122,10 @@ const HTML_UI = String.raw`<!DOCTYPE html>
 
   <div class="proj-bar">
     <select id="projectSelect" onchange="switchProject(this.value)" style="min-width:190px;"></select>
-    <button onclick="openProjectModal(false)">+ โปรเจกต์</button>
-    <button onclick="openProjectModal(true)">✏️ แก้ไข</button>
-    <button class="danger" onclick="deleteCurrentProject()">🗑️</button>
-    <button onclick="scanPackageScripts()">🔍 สแกน package.json</button>
+    <button class="desktop-only" onclick="openProjectModal(false)">+ โปรเจกต์</button>
+    <button class="desktop-only" onclick="openProjectModal(true)">✏️ แก้ไข</button>
+    <button class="danger desktop-only" onclick="deleteCurrentProject()">🗑️</button>
+    <button class="desktop-only" onclick="scanPackageScripts()">🔍 สแกน package.json</button>
   </div>
 
   <div class="proj-bar desktop-tools-bar">
@@ -1156,7 +1171,7 @@ const HTML_UI = String.raw`<!DOCTYPE html>
         <button class="term-tab" id="tabSysTerm" onclick="openOrFocusSystemTerm()">🖥️ Terminal สั่งงาน (ทั้งเครื่อง)</button>
         <button onclick="createInteractiveTerm('project')" title="เปิดแท็บ Terminal เพิ่ม">+ แท็บใหม่</button>
         <div id="customTermTabs" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
-        <div style="margin-left:auto;display:flex;gap:6px;align-items:center;">
+        <div class="desktop-only" style="margin-left:auto;display:flex;gap:6px;align-items:center;">
           <button id="splitBtn" onclick="toggleSplitView()">◫ แบ่ง 2 จอ</button>
         </div>
       </div>
@@ -1189,13 +1204,13 @@ const HTML_UI = String.raw`<!DOCTYPE html>
       </div>
 
       <div id="interactiveTermSection" style="display:none;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;flex-wrap:wrap;gap:6px;background:#0a0f1c;padding:8px 10px;border-radius:8px;border:1px solid var(--border);">
-          <span id="termCwdDisplay" style="color:var(--accent);font-weight:700;word-break:break-all;">📂 ตำแหน่ง: -</span>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button style="padding:4px 9px;font-size:11.5px;" onclick="quickCdRoot()">🌐 Root (/ หรือ C:\)</button>
-            <button style="padding:4px 9px;font-size:11.5px;" onclick="quickCdProject()">📁 โฟลเดอร์โปรเจกต์</button>
-            <button style="padding:4px 9px;font-size:11.5px;" onclick="clearActiveTermLog()">🧹 ล้างจอ</button>
-            <button class="danger" style="padding:4px 9px;font-size:11.5px;" onclick="stopActiveTermProc()">⏹ หยุด (Ctrl+C)</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px;flex-wrap:wrap;gap:6px;background:#0a0f1c;padding:7px 10px;border-radius:8px;border:1px solid var(--border);">
+          <span id="termCwdDisplay" style="color:var(--accent);font-weight:700;word-break:break-all;font-size:11.5px;">📂 -</span>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button style="padding:4px 8px;font-size:11px;" onclick="quickCdRoot()">🌐 Root</button>
+            <button style="padding:4px 8px;font-size:11px;" onclick="quickCdProject()">📁 โปรเจกต์</button>
+            <button style="padding:4px 8px;font-size:11px;" onclick="clearActiveTermLog()">🧹 ล้าง</button>
+            <button class="danger" style="padding:4px 8px;font-size:11px;" onclick="stopActiveTermProc()">⏹ หยุด</button>
           </div>
         </div>
 
@@ -1204,18 +1219,17 @@ const HTML_UI = String.raw`<!DOCTYPE html>
         <div class="log-box" id="interactiveLogBox" style="height:340px;"></div>
 
         <div class="quick-chips" style="margin-top:6px;">
-          <button type="button" class="chip-btn" onclick="termHistoryStep(-1)">⬆️ คำสั่งก่อนหน้า</button>
-          <button type="button" class="chip-btn" onclick="termHistoryStep(1)">⬇️ คำสั่งถัดไป</button>
-          <button type="button" class="chip-btn" onclick="runQuickTermCmd('cd ..')">↩️ cd ..</button>
+          <button type="button" class="chip-btn" onclick="termHistoryStep(-1)">⬆️</button>
+          <button type="button" class="chip-btn" onclick="termHistoryStep(1)">⬇️</button>
+          <button type="button" class="chip-btn" onclick="runQuickTermCmd('cd ..')">cd ..</button>
           <button type="button" class="chip-btn" onclick="insertTermChar('/')">/</button>
-          <button type="button" class="chip-btn" onclick="insertTermChar('|')">|</button>
           <button type="button" class="chip-btn" onclick="insertTermChar('sudo ')">sudo</button>
-          <button type="button" class="chip-btn" onclick="sendTermStdin()">⌨️ ส่ง Stdin (Enter)</button>
+          <button type="button" class="chip-btn" onclick="sendTermStdin()">⌨️ Stdin</button>
         </div>
 
-        <div style="display:flex;gap:8px;margin-top:6px;">
-          <input type="text" id="termCmdInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="พิมพ์คำสั่งที่นี่ (เช่น ls, pm2 status, npm run dev)..." style="flex:1;font-size:14px;padding:10px 12px;font-family:monospace;" onkeydown="handleTermKey(event)">
-          <button class="primary" style="padding:10px 16px;font-size:14px;" onclick="sendTermCommand()">▶ รัน</button>
+        <div style="display:flex;gap:6px;margin-top:6px;">
+          <input type="text" id="termCmdInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="พิมพ์คำสั่ง..." style="flex:1;min-width:0;font-size:14px;padding:9px 10px;font-family:monospace;" onkeydown="handleTermKey(event)">
+          <button class="primary" style="padding:9px 14px;font-size:14px;flex-shrink:0;" onclick="sendTermCommand()">▶ รัน</button>
         </div>
       </div>
     </div>
@@ -1258,7 +1272,11 @@ const HTML_UI = String.raw`<!DOCTYPE html>
   </div>
 </div>
 
-<!-- แถบเมนูด้านล่างสำหรับมือถือ -->
+<footer>
+  <div id="sysStatsDisplay">💻 RAM: - | CPU Load: -</div>
+  <div id="dbPortsDisplay"></div>
+</footer>
+
 <nav class="mobile-nav" id="mobileBottomNav">
   <button class="mobile-nav-btn active" id="mNav-cmds" onclick="setMobileTab('cmds')">
     <span class="ico">🎛️</span>
@@ -1278,48 +1296,47 @@ const HTML_UI = String.raw`<!DOCTYPE html>
   </button>
 </nav>
 
-<!-- Popup รวมเครื่องมือบนมือถือ -->
 <div id="mobileToolsModal" class="modal-backdrop">
   <div class="modal" style="max-width:420px;">
     <div style="display:flex;justify-content:space-between;align-items:center;">
-      <h3>🧰 เครื่องมือ DevOps & ระบบ</h3>
+      <h3>🧰 จัดการโปรเจกต์ & เครื่องมือ</h3>
       <button onclick="closeModal('mobileToolsModal')">✕</button>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-      <button style="justify-content:center;padding:14px;" onclick="closeModal('mobileToolsModal');openToolsModal('inspect')">📋 รายละเอียดโปรเจกต์</button>
-      <button style="justify-content:center;padding:14px;" onclick="closeModal('mobileToolsModal');openToolsModal('docs')">📖 คู่มือ (.md)</button>
-      <button style="justify-content:center;padding:14px;" onclick="closeModal('mobileToolsModal');openToolsModal('env')">🔑 จัดการ .env</button>
-      <button style="justify-content:center;padding:14px;" onclick="closeModal('mobileToolsModal');openToolsModal('api')">🚀 ทดสอบ API</button>
-      <button style="justify-content:center;padding:14px;" onclick="closeModal('mobileToolsModal');openToolsModal('git')">🌿 Git & Login</button>
-      <button style="justify-content:center;padding:14px;" onclick="closeModal('mobileToolsModal');openSettingsModal()">⚙️ ตั้งค่าระบบ</button>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+      <button style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');openProjectModal(false)">+ เพิ่มโปรเจกต์</button>
+      <button style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');openProjectModal(true)">✏️ แก้ไขโปรเจกต์</button>
+      <button style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');scanPackageScripts()">🔍 สแกน package</button>
+      <button style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');openToolsModal('git')">🌿 Git & Login</button>
+      <button style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');openToolsModal('env')">🔑 จัดการ .env</button>
+      <button style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');openToolsModal('inspect')">📋 รายละเอียด</button>
+      <button style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');openToolsModal('docs')">📖 คู่มือ (.md)</button>
+      <button style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');openToolsModal('api')">🚀 ทดสอบ API</button>
     </div>
-    <button class="danger" style="justify-content:center;padding:12px;margin-top:4px;" onclick="closeModal('mobileToolsModal');lockSystemNow()">🔒 ล็อกหน้าจอและออกจากระบบ</button>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;">
+      <button style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');openSettingsModal()">⚙️ ตั้งค่า</button>
+      <button class="danger" style="justify-content:center;padding:12px;" onclick="closeModal('mobileToolsModal');lockSystemNow()">🔒 ล็อกระบบ</button>
+    </div>
   </div>
 </div>
-
-<footer>
-  <div id="sysStatsDisplay">💻 RAM: - | CPU Load: -</div>
-  <div id="dbPortsDisplay">🔍 กำลังสแกนพอร์ตบริการ...</div>
-</footer>
 
 <!-- Modal: เพิ่ม/แก้ไขโปรเจกต์ -->
 <div id="projectModal" class="modal-backdrop">
   <div class="modal">
-    <h3 id="projectModalTitle">เพิ่มโปรเจกต์ใหม่</h3>
+    <h3 id="projectModalTitle">จัดการโปรเจกต์</h3>
     <div class="field">
       <label>ชื่อโปรเจกต์</label>
-      <input type="text" id="projNameInput" placeholder="เช่น My Web App">
+      <input type="text" id="projNameInput" placeholder="เช่น ระบบขายหน้าร้าน (POS)">
     </div>
     <div class="field">
       <label>โฟลเดอร์โปรเจกต์ (Root Directory)</label>
       <div style="display:flex;gap:8px;">
-        <input type="text" id="projDirInput" style="flex:1;" placeholder="/var/www/myapp หรือ C:\Projects\myapp">
-        <button type="button" onclick="openDirBrowser()">📂 เลือกโฟลเดอร์</button>
+        <input type="text" id="projDirInput" style="flex:1;" placeholder="/home/user/my-project หรือ C:\Projects\app">
+        <button onclick="openDirBrowser()">📂 เลือกโฟลเดอร์</button>
       </div>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;">
       <button onclick="closeModal('projectModal')">ยกเลิก</button>
-      <button class="primary" onclick="saveProjectModal()">💾 บันทึกโปรเจกต์</button>
+      <button class="primary" onclick="saveProjectModal()">💾 บันทึก</button>
     </div>
   </div>
 </div>
@@ -1636,7 +1653,7 @@ async function initDashboard() {
   renderAll();
   connectSSE();
   pollSystemStatus();
-  setInterval(pollSystemStatus, 6000);
+  setInterval(pollSystemStatus, 1800);
 }
 
 function getActiveProject() {
@@ -1687,7 +1704,7 @@ function renderCommands() {
 
   const catLabels = { web: '🌐 เว็บ', api: '⚡ API', other: '📦 อื่นๆ' };
   list.innerHTML = filtered
-    .map((c, idx) => {
+    .map((c) => {
       const isRunning = cmdStatusMap[c.id] === 'running';
       const isHealthy = cmdHealthMap[c.id] === true;
       const isSelected = selectedCmdId === c.id;
@@ -1721,7 +1738,6 @@ function renderCommands() {
     })
     .join('');
 
-  // Populate split select
   const splitSel = document.getElementById('splitCmdSelect');
   const prevVal = splitSel.value;
   splitSel.innerHTML = proj.commands
@@ -1765,7 +1781,6 @@ function renderLogs() {
   box1.innerHTML = linkify(filterText(raw1));
   box1.scrollTop = box1.scrollHeight;
 
-  // Detect EADDRINUSE port conflict
   const portMatch = raw1.match(/EADDRINUSE[^\d]*(\d{2,5})/i) || raw1.match(/address already in use[^\d]*(\d{2,5})/i);
   const alertBox = document.getElementById('portAlertBox');
   if (portMatch) {
@@ -2013,11 +2028,13 @@ async function sendTermCommand() {
   sess.history.push(cmd);
   sess.histIdx = sess.history.length;
   inp.value = '';
+  sess.logs += '\n' + sess.cwd + '> ' + cmd + '\n';
+  renderInteractiveTerm();
   const res = await api('/api/term/exec', 'POST', { termId: activeTermId, command: cmd });
-  if (res.cwd) {
-    sess.cwd = res.cwd;
-    renderInteractiveTerm();
-  }
+  if (res.cwd) sess.cwd = res.cwd;
+  if (typeof res.logs === 'string') sess.logs = res.logs;
+  renderInteractiveTerm();
+  setTimeout(pollSystemStatus, 400);
 }
 
 async function sendTermStdin() {
@@ -2691,6 +2708,12 @@ async function pollSystemStatus() {
     cmdLogsMap[selectedCmdId] = res.logs[selectedCmdId];
     renderLogs();
   }
+  if (res.termLogs && activeTermId && typeof res.termLogs[activeTermId] === 'string') {
+    if (termSessions[activeTermId] && termSessions[activeTermId].logs !== res.termLogs[activeTermId]) {
+      termSessions[activeTermId].logs = res.termLogs[activeTermId];
+      if (rightMode === 'term') renderInteractiveTerm();
+    }
+  }
   renderCommands();
 }
 
@@ -2706,7 +2729,6 @@ const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = urlObj.pathname;
 
-  // 1. Reverse Proxy Check (/slug/...) - ยกเว้น /api/*
   if (!pathname.startsWith('/api/') && pathname !== '/') {
     const segs = pathname.split('/').filter(Boolean);
     if (segs.length > 0) {
@@ -2719,13 +2741,11 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // 2. Serve Embedded UI HTML
   if (req.method === 'GET' && pathname === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(HTML_UI);
   }
 
-  // 3. Public Auth Endpoints
   if (req.method === 'GET' && pathname === '/api/auth/status') {
     return sendJson(res, 200, {
       authenticated: isValidSession(req),
@@ -2764,7 +2784,6 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // 4. Protected API Routes
   if (!isValidSession(req)) {
     return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
   }
@@ -2791,8 +2810,9 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/api/events') {
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive'
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no'
     });
     res.write(':\n\n');
     sseClients.add(res);
@@ -2845,7 +2865,6 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, result);
   }
 
-  // Interactive Terminal APIs
   if (req.method === 'POST' && pathname === '/api/term/create') {
     const body = await readJsonBody(req);
     const tok = req.headers['x-auth-token'] || '';
@@ -2865,7 +2884,6 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, stopInteractiveProc(body.termId));
   }
 
-  // Tunnel APIs
   if (req.method === 'POST' && pathname === '/api/tunnel/start') {
     return sendJson(res, 200, startCloudflareTunnel());
   }
@@ -2874,7 +2892,6 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, stopCloudflareTunnel());
   }
 
-  // Directory Browser API
   if (req.method === 'POST' && pathname === '/api/fs/list') {
     const body = await readJsonBody(req);
     let target = (body.dirPath || '').trim() || os.homedir();
@@ -2891,7 +2908,6 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // Scan package.json
   if (req.method === 'POST' && pathname === '/api/project/scan-pkg') {
     const body = await readJsonBody(req);
     const pkgPath = path.join(body.rootDir || '', 'package.json');
@@ -2918,7 +2934,6 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // System Status & Health Check
   if (req.method === 'POST' && pathname === '/api/system/status') {
     const body = await readJsonBody(req);
     const totalMemGb = (os.totalmem() / 1024 / 1024 / 1024).toFixed(1);
@@ -2941,6 +2956,11 @@ const server = http.createServer(async (req, res) => {
       logs[k] = v.logs;
     }
 
+    const termLogs = {};
+    for (const [tid, ts] of interactiveTerms.entries()) {
+      termLogs[tid] = ts.logs || '';
+    }
+
     const proj = appConfig.projects.find((p) => p.id === body.projectId);
     if (proj) {
       await Promise.all(
@@ -2950,10 +2970,9 @@ const server = http.createServer(async (req, res) => {
       );
     }
 
-    return sendJson(res, 200, { ok: true, totalMemGb, usedMemGb, cpuLoad, ports, health, statuses, logs });
+    return sendJson(res, 200, { ok: true, totalMemGb, usedMemGb, cpuLoad, ports, health, statuses, logs, termLogs });
   }
 
-  // DevOps Tools: Inspect, Docs, Env, HTTP Tester, Git
   if (req.method === 'POST' && pathname === '/api/tools/inspect') {
     const body = await readJsonBody(req);
     const root = body.rootDir || __dirname;
