@@ -834,14 +834,18 @@ const HTML_UI = String.raw`<!DOCTYPE html>
     margin: 0 auto;
     padding: 14px 18px;
     display: grid;
-    grid-template-columns: 440px 1fr;
+    grid-template-columns: 440px minmax(0, 1fr);
     gap: 16px;
   }
+  .container > * {
+    min-width: 0;
+    max-width: 100%;
+  }
   @media (max-width: 1080px) {
-    .container { grid-template-columns: 1fr; }
+    .container { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 768px) {
-    body { padding-bottom: 72px; }
+    body { padding-bottom: 66px; }
     header {
       padding: 8px 12px;
       gap: 8px;
@@ -851,17 +855,34 @@ const HTML_UI = String.raw`<!DOCTYPE html>
     .brand .badge { display: none; }
     .desktop-tools-bar, .desktop-only { display: none !important; }
     .proj-bar { flex: 1; min-width: 0; justify-content: flex-end; }
-    .proj-bar select { width: 100%; max-width: 190px; font-size: 13px; padding: 6px 8px; }
-    .container { padding: 8px; gap: 8px; width: 100%; }
-    .panel { padding: 9px; border-radius: 10px; width: 100%; max-width: 100%; min-width: 0; overflow: hidden; }
+    .proj-bar select { width: 100%; max-width: 185px; font-size: 13px; padding: 6px 8px; }
+    .container { padding: 8px; gap: 8px; width: 100%; max-width: 100vw; }
+    .panel { padding: 8px; border-radius: 10px; width: 100%; max-width: 100%; min-width: 0; overflow: hidden; }
     .cmd-list { max-height: none; }
-    .log-box { height: 38vh !important; font-size: 11px; padding: 8px; white-space: pre; overflow-x: auto; max-width: 100%; }
+    .log-box {
+      height: 36vh !important;
+      font-size: 10.5px;
+      line-height: 1.35;
+      padding: 6px 8px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      overflow-x: hidden;
+      width: 100%;
+      max-width: 100%;
+      display: block;
+    }
+    .log-box.nowrap-mode {
+      white-space: pre !important;
+      word-break: normal !important;
+      overflow-x: auto !important;
+    }
     .mobile-nav { display: flex !important; }
     .mobile-hidden { display: none !important; }
     footer { display: none !important; }
     .modal { padding: 14px; max-height: 90vh; }
-    button { padding: 7px 9px; font-size: 12.5px; }
-    .term-tabs { gap: 4px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    button { padding: 6px 9px; font-size: 12px; }
+    .term-tabs { gap: 4px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; width: 100%; }
     .term-tabs::-webkit-scrollbar { display: none; }
     .term-tab { padding: 5px 8px; font-size: 11.5px; flex-shrink: 0; }
   }
@@ -977,13 +998,20 @@ const HTML_UI = String.raw`<!DOCTYPE html>
     height: 360px;
     width: 100%;
     max-width: 100%;
-    overflow-x: auto;
+    overflow-x: hidden;
     overflow-y: auto;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 12.5px;
     line-height: 1.45;
-    white-space: pre;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: anywhere;
     color: #e2e8f0;
+  }
+  .log-box.nowrap-mode {
+    white-space: pre;
+    word-break: normal;
+    overflow-x: auto;
   }
   .log-box a { color: var(--accent); text-decoration: underline; }
   .port-alert {
@@ -1180,13 +1208,15 @@ const HTML_UI = String.raw`<!DOCTYPE html>
       </div>
 
       <div id="cmdLogSection">
-        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;">
-          <input type="text" id="logSearchInput" placeholder="🔍 ค้นหาใน Log..." oninput="renderLogs()" style="flex:1;min-width:150px;">
-          <label style="font-size:12.5px;display:flex;align-items:center;gap:5px;cursor:pointer;">
-            <input type="checkbox" id="errOnlyCheck" onchange="renderLogs()"> เฉพาะ Error
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;">
+          <input type="text" id="logSearchInput" placeholder="🔍 ค้นหาใน Log..." oninput="renderLogs()" style="flex:1;min-width:130px;">
+          <label style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer;">
+            <input type="checkbox" id="errOnlyCheck" onchange="renderLogs()"> Error
           </label>
           <select id="splitCmdSelect" style="display:none;" onchange="renderLogs()"></select>
-          <button onclick="clearCurrentLog()">🧹 ล้าง Log</button>
+          <button style="padding:5px 8px;font-size:11.5px;" onclick="adjustLogFontSize(-1)" title="ลดขนาดตัวอักษร">A-</button>
+          <button style="padding:5px 8px;font-size:11.5px;" onclick="adjustLogFontSize(1)" title="เพิ่มขนาดตัวอักษร">A+</button>
+          <button style="padding:5px 8px;font-size:11.5px;" onclick="clearCurrentLog()">🧹 ล้าง</button>
         </div>
 
         <div class="port-alert" id="portAlertBox">
@@ -1206,22 +1236,25 @@ const HTML_UI = String.raw`<!DOCTYPE html>
         </div>
       </div>
 
-      <div id="interactiveTermSection" style="display:none;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11.5px;flex-wrap:wrap;gap:5px;background:#0a0f1c;padding:6px 8px;border-radius:8px;border:1px solid var(--border);">
+      <div id="interactiveTermSection" style="display:none;min-width:0;max-width:100%;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:11.5px;flex-wrap:wrap;gap:5px;background:#0a0f1c;padding:6px 8px;border-radius:8px;border:1px solid var(--border);max-width:100%;">
           <span id="termCwdDisplay" style="color:var(--accent);font-weight:700;word-break:break-all;font-size:11px;max-width:100%;">📂 -</span>
           <div style="display:flex;gap:4px;flex-wrap:wrap;">
             <button style="padding:4px 7px;font-size:11px;" onclick="quickCdRoot()">🌐 Root</button>
             <button style="padding:4px 7px;font-size:11px;" onclick="quickCdProject()">📁 โปรเจกต์</button>
+            <button style="padding:4px 7px;font-size:11px;" id="wrapToggleBtn" onclick="toggleTermWrap()">↩️ ตัดบรรทัด: เปิด</button>
+            <button style="padding:4px 7px;font-size:11px;" onclick="adjustLogFontSize(-1)">A-</button>
+            <button style="padding:4px 7px;font-size:11px;" onclick="adjustLogFontSize(1)">A+</button>
             <button style="padding:4px 7px;font-size:11px;" onclick="clearActiveTermLog()">🧹 ล้าง</button>
             <button class="danger" style="padding:4px 7px;font-size:11px;" onclick="stopActiveTermProc()">⏹ หยุด</button>
           </div>
         </div>
 
-        <div class="quick-chips" id="termQuickChips"></div>
+        <div class="quick-chips" id="termQuickChips" style="max-width:100%;"></div>
 
         <div class="log-box" id="interactiveLogBox" style="height:300px;"></div>
 
-        <div class="quick-chips" style="margin-top:6px;">
+        <div class="quick-chips" style="margin-top:6px;max-width:100%;">
           <button type="button" class="chip-btn" onclick="termHistoryStep(-1)">⬆️</button>
           <button type="button" class="chip-btn" onclick="termHistoryStep(1)">⬇️</button>
           <button type="button" class="chip-btn" onclick="runQuickTermCmd('cd ..')">cd ..</button>
@@ -1230,8 +1263,8 @@ const HTML_UI = String.raw`<!DOCTYPE html>
           <button type="button" class="chip-btn" onclick="sendTermStdin()">⌨️ Stdin</button>
         </div>
 
-        <div style="display:flex;gap:6px;margin-top:6px;width:100%;">
-          <input type="text" id="termCmdInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="พิมพ์คำสั่ง..." style="flex:1;min-width:0;width:100%;font-size:13.5px;padding:8px 10px;font-family:monospace;" onkeydown="handleTermKey(event)">
+        <div style="display:flex;gap:6px;margin-top:6px;width:100%;max-width:100%;">
+          <input type="text" id="termCmdInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="พิมพ์คำสั่ง..." style="flex:1;min-width:0;font-size:13.5px;padding:8px 10px;font-family:monospace;" onkeydown="handleTermKey(event)">
           <button class="primary" style="padding:8px 12px;font-size:13.5px;flex-shrink:0;" onclick="sendTermCommand()">▶ รัน</button>
         </div>
       </div>
@@ -1959,6 +1992,23 @@ function clearActiveTermLog() {
     termSessions[activeTermId].logs = '';
     renderInteractiveTerm();
   }
+}
+
+let termNoWrap = false;
+function toggleTermWrap() {
+  termNoWrap = !termNoWrap;
+  const box = document.getElementById('interactiveLogBox');
+  const btn = document.getElementById('wrapToggleBtn');
+  if (box) box.classList.toggle('nowrap-mode', termNoWrap);
+  if (btn) btn.textContent = termNoWrap ? '↔️ ตัดบรรทัด: ปิด' : '↩️ ตัดบรรทัด: เปิด';
+}
+
+let currentLogFontSize = window.innerWidth <= 768 ? 10.5 : 12.5;
+function adjustLogFontSize(delta) {
+  currentLogFontSize = Math.max(8, Math.min(18, currentLogFontSize + delta * 0.5));
+  document.querySelectorAll('.log-box').forEach((el) => {
+    el.style.fontSize = currentLogFontSize + 'px';
+  });
 }
 
 async function createInteractiveTerm(scope = 'system') {
