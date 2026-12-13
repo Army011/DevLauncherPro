@@ -1,0 +1,11 @@
+# ละเว้นไฟล์ตั้งค่าส่วนตัวที่มีรหัสผ่าน, Token และ Webhook
+commands.json
+.env
+.env.*
+
+# ละเว้นไฟล์ระบบและ Dependencies
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,13 @@
+{
+  "name": "devlauncher-pro",
+  "version": "1.0.0",
+  "description": "DevLauncher Pro (Web Server Edition) - Zero-Dependency Command Launcher, Terminal & Reverse Proxy",
+  "main": "launcher.js",
+  "scripts": {
+    "start": "node launcher.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}
