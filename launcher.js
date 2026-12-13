@@ -2375,7 +2375,7 @@ function copyTunnelUrl() {
 async function installCloudflaredLinux() {
   await createInteractiveTerm('system');
   await runQuickTermCmd(
-    'ARCH=$(dpkg --print-architecture) && curl -L --output /tmp/cloudflared.deb "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${ARCH}.deb" && sudo dpkg -i /tmp/cloudflared.deb && rm -f /tmp/cloudflared.deb'
+    'curl -L --output /tmp/cloudflared.deb "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$(dpkg --print-architecture).deb" && sudo dpkg -i /tmp/cloudflared.deb && rm -f /tmp/cloudflared.deb'
   );
 }
 
