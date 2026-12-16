@@ -2769,6 +2769,7 @@ async function openToolsModal(tab) {
         '<input type="text" id="gitCloneUrl" style="flex:1;min-width:180px;" placeholder="https://github.com/user/repo.git (รองรับ Private Repo)">' +
         '<button onclick="runGitAction(\'clone\')">📥 Clone ปกติ</button>' +
         '<button class="primary" onclick="runGitAction(\'clone-shallow\')" title="ดึงเฉพาะ Commit ล่าสุด เร็วกว่ามาก">⚡ Clone ด่วน (ตื้น)</button>' +
+        '<button class="danger" onclick="runGitAction(\'clone-fresh\')" title="ลบโฟลเดอร์ปลายทางที่ค้างอยู่แล้ว Clone ใหม่ทั้งหมด">🧹 ลบเดิม & Clone ใหม่</button>' +
       '</div>' +
       '<div class="log-box" id="gitOutputBox" style="height:210px;">' + linkify(statusRes.output || '') + '</div>';
   }
@@ -3475,13 +3476,25 @@ const server = http.createServer(async (req, res) => {
       try {
         origin = execSync('git remote get-url origin', { cwd }).toString().trim();
       } catch (e) {}
-    } else if (body.action === 'clone' || body.action === 'clone-shallow') {
+      const authUrl = buildAuthenticatedGitUrl(origin, gAuth);
+      const pushTarget = authUrl && authUrl !== origin ? `"${authUrl}"` : '';
+      cmd = `git add . && (git diff --cached --quiet || git commit -m "${msg}") && git push ${pushTarget}`;
+    } else if (body.action === 'clone' || body.action === 'clone-shallow' || body.action === 'clone-fresh') {
       const rawUrl = (body.repoUrl || '').trim();
       if (!rawUrl) {
         return sendJson(res, 200, { ok: false, output: '❌ กรุณากรอก URL ของ Repository ก่อนกด Clone' });
       }
       const authUrl = buildAuthenticatedGitUrl(rawUrl, gAuth);
-      const depthFlag = body.action === 'clone-shallow' ? '--depth 1 ' : '';
+      if (body.action === 'clone-fresh') {
+        const repoName = rawUrl.split('/').pop().replace(/\.git$/i, '').replace(/[^a-zA-Z0-9._-]/g, '');
+        if (repoName) {
+          const targetDir = path.join(cwd, repoName);
+          if (fs.existsSync(targetDir)) {
+            fs.rmSync(targetDir, { recursive: true, force: true });
+          }
+        }
+      }
+      const depthFlag = (body.action === 'clone-shallow' || body.action === 'clone-fresh') ? '--depth 1 ' : '';
       cmd = `git clone ${depthFlag}--progress "${authUrl}"`;
     } else if (body.action === 'test-conn') {
       const logs = [];
