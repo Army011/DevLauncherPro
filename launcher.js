@@ -2767,7 +2767,8 @@ async function openToolsModal(tab) {
       '</div>' +
       '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
         '<input type="text" id="gitCloneUrl" style="flex:1;min-width:180px;" placeholder="https://github.com/user/repo.git (รองรับ Private Repo)">' +
-        '<button onclick="runGitAction(\'clone\')">📥 Clone ลงโฟลเดอร์นี้</button>' +
+        '<button onclick="runGitAction(\'clone\')">📥 Clone ปกติ</button>' +
+        '<button class="primary" onclick="runGitAction(\'clone-shallow\')" title="ดึงเฉพาะ Commit ล่าสุด เร็วกว่ามาก">⚡ Clone ด่วน (ตื้น)</button>' +
       '</div>' +
       '<div class="log-box" id="gitOutputBox" style="height:210px;">' + linkify(statusRes.output || '') + '</div>';
   }
@@ -2858,14 +2859,16 @@ async function testGitConnection() {
 async function runGitAction(action) {
   const proj = getActiveProject();
   const out = document.getElementById('gitOutputBox');
-  out.textContent = 'กำลังรันคำสั่ง Git...';
+  out.textContent = action.startsWith('clone')
+    ? '⏳ กำลัง Clone โปรเจกต์จาก Git (หากไฟล์ใหญ่จะใช้เวลาสักครู่)...'
+    : '⏳ กำลังรันคำสั่ง Git...';
   const res = await api('/api/tools/git', 'POST', {
     rootDir: proj.rootDir,
     action,
     message: document.getElementById('gitCommitMsg')?.value || '',
     repoUrl: document.getElementById('gitCloneUrl')?.value || ''
   });
-  out.textContent = res.output || '';
+  out.innerHTML = linkify(res.output || '');
 }
 
 // ============================================================================
@@ -3472,14 +3475,14 @@ const server = http.createServer(async (req, res) => {
       try {
         origin = execSync('git remote get-url origin', { cwd }).toString().trim();
       } catch (e) {}
-      const authUrl = buildAuthenticatedGitUrl(origin, gAuth);
-      cmd =
-        authUrl && authUrl !== origin
-          ? `git add . && git commit -m "${msg}" && git push "${authUrl}"`
-          : `git add . && git commit -m "${msg}" && git push`;
-    } else if (body.action === 'clone') {
-      const authUrl = buildAuthenticatedGitUrl(body.repoUrl, gAuth);
-      cmd = `git clone "${authUrl}"`;
+    } else if (body.action === 'clone' || body.action === 'clone-shallow') {
+      const rawUrl = (body.repoUrl || '').trim();
+      if (!rawUrl) {
+        return sendJson(res, 200, { ok: false, output: '❌ กรุณากรอก URL ของ Repository ก่อนกด Clone' });
+      }
+      const authUrl = buildAuthenticatedGitUrl(rawUrl, gAuth);
+      const depthFlag = body.action === 'clone-shallow' ? '--depth 1 ' : '';
+      cmd = `git clone ${depthFlag}--progress "${authUrl}"`;
     } else if (body.action === 'test-conn') {
       const logs = [];
       let targetUrl = (body.repoUrl || '').trim();
@@ -3545,7 +3548,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    exec(cmd, { cwd }, (err, stdout, stderr) => {
+    exec(cmd, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 180000 }, (err, stdout, stderr) => {
       const combined = sanitizeGitOutput((stdout || '') + (stderr || ''), gAuth.token);
       sendJson(res, 200, { ok: !err, output: combined || (err ? err.message : 'สำเร็จ') });
     });
