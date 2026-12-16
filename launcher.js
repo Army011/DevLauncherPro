@@ -1357,40 +1357,65 @@ const HTML_UI = String.raw`<!DOCTYPE html>
 
 <!-- Modal: เพิ่ม/แก้ไขโปรเจกต์ -->
 <div id="projectModal" class="modal-backdrop">
-  <div class="modal">
-    <h3 id="projectModalTitle">จัดการโปรเจกต์</h3>
+  <div class="modal" style="max-width:540px;">
+    <h3 id="projectModalTitle">+ เพิ่มโปรเจกต์ใหม่</h3>
     <div class="field">
       <label>ชื่อโปรเจกต์</label>
-      <input type="text" id="projNameInput" placeholder="เช่น ระบบขายหน้าร้าน (POS)">
+      <input type="text" id="projNameInput" placeholder="เช่น My Web App">
     </div>
     <div class="field">
-      <label>โฟลเดอร์โปรเจกต์ (Root Directory)</label>
+      <label>โฟลเดอร์หลักของโปรเจกต์ (Root Directory)</label>
       <div style="display:flex;gap:8px;">
-        <input type="text" id="projDirInput" style="flex:1;" placeholder="/home/user/my-project หรือ C:\Projects\app">
-        <button onclick="openDirBrowser()">📂 เลือกโฟลเดอร์</button>
+        <input type="text" id="projDirInput" style="flex:1;" placeholder="เช่น C:\Projects\MyApp หรือ /home/user/myapp">
+        <button type="button" onclick="openDirBrowser()">📂 เลือกโฟลเดอร์</button>
       </div>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;">
       <button onclick="closeModal('projectModal')">ยกเลิก</button>
-      <button class="primary" onclick="saveProjectModal()">💾 บันทึก</button>
+      <button class="primary" onclick="saveProjectModal()">💾 บันทึกโปรเจกต์</button>
     </div>
   </div>
 </div>
 
-<!-- Modal: Web Directory Browser -->
+<!-- Modal: Web Directory Browser (Windows Explorer Style) -->
 <div id="dirBrowserModal" class="modal-backdrop">
-  <div class="modal">
-    <h3>📂 เลือกโฟลเดอร์โปรเจกต์</h3>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;">
-      <button onclick="browseUpDir()">⬆️ โฟลเดอร์แม่</button>
-      <button onclick="browseHomeDir()">🏠 Home</button>
-      <input type="text" id="dirBrowserPathInput" style="flex:1;min-width:180px;" onkeydown="if(event.key==='Enter') browseDir(this.value)">
-      <button onclick="browseDir(document.getElementById('dirBrowserPathInput').value)">ไปที่ Path</button>
+  <div class="modal" style="max-width:780px;gap:10px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h3>📂 เลือกโฟลเดอร์โปรเจกต์ (File Explorer)</h3>
+      <button onclick="closeModal('dirBrowserModal')">✕</button>
     </div>
-    <div id="dirBrowserList" style="display:flex;flex-direction:column;gap:6px;max-height:320px;overflow-y:auto;"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;">
-      <button onclick="closeModal('dirBrowserModal')">ยกเลิก</button>
-      <button class="primary" onclick="confirmDirSelection()">✅ เลือกโฟลเดอร์นี้</button>
+
+    <!-- Navigation & Address Bar -->
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;background:#0a0f1c;padding:7px;border-radius:8px;border:1px solid var(--border);">
+      <button onclick="browseBackDir()" id="dirBackBtn" title="ย้อนกลับ" style="padding:5px 9px;">⬅️</button>
+      <button onclick="browseUpDir()" title="ขึ้นโฟลเดอร์แม่" style="padding:5px 9px;">⬆️</button>
+      <button onclick="browseDir(currentBrowsePath)" title="รีเฟรช" style="padding:5px 9px;">🔄</button>
+      <input type="text" id="dirBrowserPathInput" style="flex:1;min-width:160px;font-family:monospace;font-size:12.5px;padding:5px 9px;" onkeydown="if(event.key==='Enter') browseDir(this.value)">
+      <button class="success" onclick="toggleNewFolderInput()" style="padding:5px 10px;">📁+ สร้างโฟลเดอร์ใหม่</button>
+    </div>
+
+    <!-- Inline New Folder Input -->
+    <div id="newFolderInlineBox" style="display:none;gap:6px;align-items:center;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.4);padding:8px;border-radius:8px;">
+      <span>📁</span>
+      <input type="text" id="newFolderNameInput" placeholder="ตั้งชื่อโฟลเดอร์ใหม่ (เช่น MyWebApp)..." style="flex:1;padding:5px 9px;" onkeydown="if(event.key==='Enter') createNewFolderAction(); else if(event.key==='Escape') toggleNewFolderInput(false);">
+      <button class="primary" onclick="createNewFolderAction()" style="padding:5px 10px;">✅ สร้าง</button>
+      <button onclick="toggleNewFolderInput(false)" style="padding:5px 9px;">ยกเลิก</button>
+    </div>
+
+    <!-- Explorer Split Pane: Quick Access Sidebar + Folder List -->
+    <div style="display:grid;grid-template-columns:175px 1fr;gap:10px;min-height:290px;max-height:360px;">
+      <div id="dirQuickSidebar" style="background:#0a0f1c;border:1px solid var(--border);border-radius:8px;padding:8px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
+      <div id="dirBrowserList" style="background:#0a0f1c;border:1px solid var(--border);border-radius:8px;padding:8px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border-top:1px solid var(--border);padding-top:10px;">
+      <div style="font-size:12px;color:var(--text-muted);word-break:break-all;flex:1;">
+        ที่เลือก: <strong id="selectedDirPreview" style="color:var(--accent);">-</strong>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button onclick="closeModal('dirBrowserModal')">ยกเลิก</button>
+        <button class="primary" onclick="confirmDirSelection()">✅ เลือกโฟลเดอร์นี้</button>
+      </div>
     </div>
   </div>
 </div>
@@ -1523,6 +1548,7 @@ let editingProj = false;
 let editingCmdId = null;
 let editingRouteId = null;
 let currentBrowsePath = '';
+let dirHistoryStack = [];
 let scannedPkgScripts = {};
 
 let rightMode = 'cmd';
@@ -2200,10 +2226,15 @@ async function switchProject(projId) {
 function openProjectModal(isEdit) {
   editingProj = isEdit;
   const proj = getActiveProject();
-  document.getElementById('projectModalTitle').textContent = isEdit ? '✏️ แก้ไขโปรเจกต์' : '+ เพิ่มโปรเจกต์ใหม่';
-  document.getElementById('projNameInput').value = isEdit && proj ? proj.name : '';
-  document.getElementById('projDirInput').value = isEdit && proj ? proj.rootDir : '';
-  document.getElementById('projectModal').classList.add('open');
+  const modal = document.getElementById('projectModal');
+  if (!modal) return;
+  const titleEl = document.getElementById('projectModalTitle');
+  const nameEl = document.getElementById('projNameInput');
+  const dirEl = document.getElementById('projDirInput');
+  if (titleEl) titleEl.textContent = isEdit ? '✏️ แก้ไขโปรเจกต์' : '+ เพิ่มโปรเจกต์ใหม่';
+  if (nameEl) nameEl.value = isEdit && proj ? proj.name : '';
+  if (dirEl) dirEl.value = isEdit && proj ? proj.rootDir : '';
+  modal.classList.add('open');
 }
 
 async function saveProjectModal() {
@@ -2243,30 +2274,126 @@ async function deleteCurrentProject() {
 
 async function openDirBrowser() {
   const initPath = document.getElementById('projDirInput').value.trim();
+  dirHistoryStack = [];
+  toggleNewFolderInput(false);
   document.getElementById('dirBrowserModal').classList.add('open');
-  await browseDir(initPath);
+  await browseDir(initPath, false);
 }
 
-async function browseDir(dirPath) {
+async function browseDir(dirPath, pushHistory = true) {
   const res = await api('/api/fs/list', 'POST', { dirPath });
   if (!res.ok) return;
+  if (pushHistory && currentBrowsePath && currentBrowsePath !== res.currentPath) {
+    dirHistoryStack.push(currentBrowsePath);
+  }
   currentBrowsePath = res.currentPath;
   document.getElementById('dirBrowserPathInput').value = currentBrowsePath;
+  const preview = document.getElementById('selectedDirPreview');
+  if (preview) preview.textContent = currentBrowsePath;
+
+  const sidebar = document.getElementById('dirQuickSidebar');
+  if (sidebar && Array.isArray(res.quickLinks)) {
+    sidebar.innerHTML = '<div style="font-size:11px;color:var(--text-muted);font-weight:700;padding:2px 4px;">⭐ ทางลัด & ไดรฟ์</div>';
+    res.quickLinks.forEach((q) => {
+      const btn = document.createElement('div');
+      btn.className = 'dir-item';
+      btn.style.padding = '6px 8px';
+      btn.style.fontSize = '12px';
+      if (currentBrowsePath.toLowerCase() === q.path.toLowerCase()) {
+        btn.style.borderColor = 'var(--accent)';
+        btn.style.background = 'rgba(56,189,248,0.12)';
+      }
+      btn.innerHTML = '<span>' + escapeHtml(q.icon || '📁') + '</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(q.name) + '</span>';
+      btn.onclick = () => browseDir(q.path);
+      sidebar.appendChild(btn);
+    });
+  }
+
   const list = document.getElementById('dirBrowserList');
   list.innerHTML = '';
 
   if (res.dirs.length === 0) {
-    list.innerHTML = '<div style="color:var(--text-muted);padding:12px;">ไม่พบโฟลเดอร์ย่อย</div>';
+    list.innerHTML = '<div style="color:var(--text-muted);padding:20px;text-align:center;">ไม่มีโฟลเดอร์ย่อยในตำแหน่งนี้<br><span style="font-size:12px;">กด "📁+ สร้างโฟลเดอร์ใหม่" ด้านบนเพื่อสร้างโฟลเดอร์โปรเจกต์ได้ทันที</span></div>';
     return;
   }
 
   res.dirs.forEach((d) => {
     const item = document.createElement('div');
     item.className = 'dir-item';
-    item.innerHTML = '<span>📁</span><span>' + escapeHtml(d.name) + '</span>';
+    item.style.justifyContent = 'space-between';
+    item.style.padding = '7px 10px';
+    item.innerHTML =
+      '<div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">' +
+        '<span>📁</span>' +
+        '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(d.name) + '</span>' +
+      '</div>' +
+      '<button type="button" style="padding:2px 7px;font-size:11px;flex-shrink:0;" title="เปลี่ยนชื่อโฟลเดอร์">✏️</button>';
+
+    const renameBtn = item.querySelector('button');
+    renameBtn.onclick = (e) => {
+      e.stopPropagation();
+      startInlineRenameDir(item, d);
+    };
     item.onclick = () => browseDir(d.path);
     list.appendChild(item);
   });
+}
+
+function startInlineRenameDir(rowEl, dirObj) {
+  rowEl.onclick = null;
+  rowEl.innerHTML =
+    '<div style="display:flex;align-items:center;gap:6px;width:100%;">' +
+      '<span>📁</span>' +
+      '<input type="text" value="' + escapeHtml(dirObj.name) + '" style="flex:1;padding:3px 7px;font-size:12.5px;">' +
+      '<button type="button" class="primary" style="padding:3px 8px;font-size:11.5px;">บันทึก</button>' +
+      '<button type="button" style="padding:3px 7px;font-size:11.5px;">✕</button>' +
+    '</div>';
+  const inp = rowEl.querySelector('input');
+  const [saveBtn, cancelBtn] = rowEl.querySelectorAll('button');
+  inp.focus();
+  inp.select();
+
+  const doSave = async () => {
+    const newName = inp.value.trim();
+    if (!newName || newName === dirObj.name) return browseDir(currentBrowsePath, false);
+    const res = await api('/api/fs/rename', 'POST', { oldPath: dirObj.path, newName });
+    if (res.ok) browseDir(currentBrowsePath, false);
+  };
+  saveBtn.onclick = doSave;
+  cancelBtn.onclick = () => browseDir(currentBrowsePath, false);
+  inp.onkeydown = (e) => {
+    if (e.key === 'Enter') doSave();
+    if (e.key === 'Escape') browseDir(currentBrowsePath, false);
+  };
+}
+
+function toggleNewFolderInput(forceState) {
+  const box = document.getElementById('newFolderInlineBox');
+  const inp = document.getElementById('newFolderNameInput');
+  if (!box) return;
+  const show = typeof forceState === 'boolean' ? forceState : box.style.display === 'none';
+  box.style.display = show ? 'flex' : 'none';
+  if (show && inp) {
+    inp.value = '';
+    setTimeout(() => inp.focus(), 50);
+  }
+}
+
+async function createNewFolderAction() {
+  const inp = document.getElementById('newFolderNameInput');
+  const folderName = (inp ? inp.value : '').trim();
+  if (!folderName || !currentBrowsePath) return;
+  const res = await api('/api/fs/mkdir', 'POST', { parentPath: currentBrowsePath, folderName });
+  if (res.ok && res.newPath) {
+    toggleNewFolderInput(false);
+    await browseDir(res.newPath);
+  }
+}
+
+function browseBackDir() {
+  if (dirHistoryStack.length === 0) return;
+  const prev = dirHistoryStack.pop();
+  browseDir(prev, false);
 }
 
 function browseUpDir() {
@@ -2852,6 +2979,12 @@ const server = http.createServer(async (req, res) => {
     return res.end(HTML_UI);
   }
 
+  if (req.method === 'GET' && pathname === '/favicon.ico') {
+    const svgIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0b0f19"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" font-size="38">⚡</text></svg>';
+    res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=86400' });
+    return res.end(svgIcon);
+  }
+
   if (req.method === 'GET' && pathname === '/api/auth/status') {
     return sendJson(res, 200, {
       authenticated: isValidSession(req),
@@ -3001,6 +3134,30 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && pathname === '/api/fs/list') {
     const body = await readJsonBody(req);
     let target = (body.dirPath || '').trim() || os.homedir();
+    const quickLinks = [];
+    const home = os.homedir();
+    quickLinks.push({ name: 'Home', path: home, icon: '🏠' });
+
+    if (IS_WIN) {
+      const desktop = path.join(home, 'Desktop');
+      const docs = path.join(home, 'Documents');
+      if (fs.existsSync(desktop)) quickLinks.push({ name: 'Desktop', path: desktop, icon: '🖥️' });
+      if (fs.existsSync(docs)) quickLinks.push({ name: 'Documents', path: docs, icon: '📄' });
+      for (let code = 67; code <= 90; code++) {
+        const letter = String.fromCharCode(code);
+        const drv = `${letter}:\\`;
+        try {
+          if (fs.existsSync(drv)) {
+            quickLinks.push({ name: `Drive (${letter}:)`, path: drv, icon: '💽' });
+          }
+        } catch (e) {}
+      }
+    } else {
+      quickLinks.push({ name: 'Root (/)', path: '/', icon: '🌐' });
+      if (fs.existsSync('/var/www')) quickLinks.push({ name: '/var/www', path: '/var/www', icon: '📂' });
+      if (fs.existsSync('/opt')) quickLinks.push({ name: '/opt', path: '/opt', icon: '📂' });
+    }
+
     try {
       target = path.resolve(target);
       const entries = fs.readdirSync(target, { withFileTypes: true });
@@ -3008,9 +3165,42 @@ const server = http.createServer(async (req, res) => {
         .filter((e) => e.isDirectory() || e.isSymbolicLink())
         .map((e) => ({ name: e.name, path: path.join(target, e.name) }))
         .sort((a, b) => a.name.localeCompare(b.name));
-      return sendJson(res, 200, { ok: true, currentPath: target, dirs });
+      return sendJson(res, 200, { ok: true, currentPath: target, dirs, quickLinks });
     } catch (e) {
-      return sendJson(res, 200, { ok: true, currentPath: os.homedir(), dirs: [] });
+      return sendJson(res, 200, { ok: true, currentPath: home, dirs: [], quickLinks });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/fs/mkdir') {
+    const body = await readJsonBody(req);
+    const parentPath = (body.parentPath || '').trim();
+    const folderName = (body.folderName || '').trim().replace(/[<>:"/\\|?*]/g, '');
+    if (!parentPath || !folderName) {
+      return sendJson(res, 400, { ok: false, error: 'ชื่อโฟลเดอร์ไม่ถูกต้อง' });
+    }
+    try {
+      const newPath = path.join(path.resolve(parentPath), folderName);
+      fs.mkdirSync(newPath, { recursive: true });
+      return sendJson(res, 200, { ok: true, newPath });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/fs/rename') {
+    const body = await readJsonBody(req);
+    const oldPath = (body.oldPath || '').trim();
+    const newName = (body.newName || '').trim().replace(/[<>:"/\\|?*]/g, '');
+    if (!oldPath || !newName) {
+      return sendJson(res, 400, { ok: false, error: 'ข้อมูลไม่ถูกต้อง' });
+    }
+    try {
+      const resolvedOld = path.resolve(oldPath);
+      const newPath = path.join(path.dirname(resolvedOld), newName);
+      fs.renameSync(resolvedOld, newPath);
+      return sendJson(res, 200, { ok: true, newPath });
+    } catch (e) {
+      return sendJson(res, 500, { ok: false, error: e.message });
     }
   }
 
