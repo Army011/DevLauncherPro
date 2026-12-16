@@ -2615,14 +2615,21 @@ async function openToolsModal(tab) {
     const statusRes = await api('/api/tools/git', 'POST', { rootDir: proj.rootDir, action: 'info' });
     body.innerHTML =
       '<div style="background:#0a0f1c;border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px;">' +
-        '<div style="font-weight:700;color:var(--accent);">🔐 ตั้งค่าบัญชี Git & Personal Access Token (GitHub / GitLab)</div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">' +
+          '<div style="font-weight:700;color:var(--accent);">🔐 เข้าสู่ระบบบัญชี Git (GitHub / GitLab Login)</div>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+            '<button class="primary" style="padding:4px 9px;font-size:12px;" onclick="startGitDeviceLogin()">🚀 Login GitHub (Device Code)</button>' +
+            '<a href="https://github.com/settings/tokens/new?scopes=repo,workflow&description=DevLauncherPro" target="_blank" style="text-decoration:none;"><button type="button" style="padding:4px 9px;font-size:12px;">🔗 สร้าง Token GitHub</button></a>' +
+          '</div>' +
+        '</div>' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">' +
           '<input type="text" id="gitUserInput" value="' + escapeHtml(g.username || '') + '" placeholder="Git Username">' +
           '<input type="text" id="gitEmailInput" value="' + escapeHtml(g.email || '') + '" placeholder="Git Email">' +
         '</div>' +
-        '<div style="display:flex;gap:8px;">' +
-          '<input type="password" id="gitTokenInput" style="flex:1;" value="' + escapeHtml(g.token || '') + '" placeholder="Personal Access Token (ghp_... หรือ glpat-...)">' +
-          '<button class="primary" onclick="saveGitAccount()">💾 บันทึกบัญชี Git</button>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+          '<input type="password" id="gitTokenInput" style="flex:1;min-width:180px;" value="' + escapeHtml(g.token || '') + '" placeholder="Personal Access Token (ghp_... หรือ glpat-...)">' +
+          '<button class="primary" onclick="saveGitAccount()">💾 บันทึก & ผูกบัญชี</button>' +
+          '<button class="success" onclick="testGitConnection()">🔌 ทดสอบการเชื่อมต่อ</button>' +
         '</div>' +
       '</div>' +
       '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
@@ -2635,7 +2642,7 @@ async function openToolsModal(tab) {
         '<input type="text" id="gitCloneUrl" style="flex:1;min-width:180px;" placeholder="https://github.com/user/repo.git (รองรับ Private Repo)">' +
         '<button onclick="runGitAction(\'clone\')">📥 Clone ลงโฟลเดอร์นี้</button>' +
       '</div>' +
-      '<div class="log-box" id="gitOutputBox" style="height:210px;">' + escapeHtml(statusRes.output || '') + '</div>';
+      '<div class="log-box" id="gitOutputBox" style="height:210px;">' + linkify(statusRes.output || '') + '</div>';
   }
 }
 
@@ -2672,7 +2679,53 @@ async function saveGitAccount() {
   };
   await saveConfigToServer();
   const res = await api('/api/tools/git', 'POST', { rootDir: proj.rootDir, action: 'config-user' });
-  document.getElementById('gitOutputBox').textContent = res.output || 'บันทึกบัญชี Git สำเร็จ';
+  if (res.gitAuth) {
+    appState.config.gitAuth = res.gitAuth;
+    document.getElementById('gitUserInput').value = res.gitAuth.username || '';
+    document.getElementById('gitEmailInput').value = res.gitAuth.email || '';
+  }
+  document.getElementById('gitOutputBox').innerHTML = linkify(res.output || 'บันทึกและผูกบัญชี Git สำเร็จ');
+}
+
+async function startGitDeviceLogin() {
+  const proj = getActiveProject();
+  const out = document.getElementById('gitOutputBox');
+  out.textContent = '⏳ กำลังขอรหัส Login จาก GitHub (Device Flow)...';
+  const res = await api('/api/tools/git', 'POST', { rootDir: proj.rootDir, action: 'gh-login' });
+  out.innerHTML = linkify(res.output || '');
+  if (res.ok && res.pollLogin) {
+    const timer = setInterval(async () => {
+      const chk = await api('/api/tools/git', 'POST', { rootDir: proj.rootDir, action: 'gh-login-status' });
+      if (chk.output) out.innerHTML = linkify(chk.output);
+      if (chk.done) {
+        clearInterval(timer);
+        if (chk.gitAuth) {
+          appState.config.gitAuth = chk.gitAuth;
+          document.getElementById('gitUserInput').value = chk.gitAuth.username || '';
+          document.getElementById('gitEmailInput').value = chk.gitAuth.email || '';
+          document.getElementById('gitTokenInput').value = chk.gitAuth.token || '';
+        }
+      }
+    }, 2500);
+  }
+}
+
+async function testGitConnection() {
+  const proj = getActiveProject();
+  const out = document.getElementById('gitOutputBox');
+  appState.config.gitAuth = {
+    username: document.getElementById('gitUserInput').value.trim(),
+    email: document.getElementById('gitEmailInput').value.trim(),
+    token: document.getElementById('gitTokenInput').value.trim()
+  };
+  await saveConfigToServer();
+  out.textContent = '⏳ กำลังทดสอบการเชื่อมต่อบัญชี Git และ Remote Repository...';
+  const res = await api('/api/tools/git', 'POST', {
+    rootDir: proj.rootDir,
+    action: 'test-conn',
+    repoUrl: document.getElementById('gitCloneUrl')?.value || ''
+  });
+  out.innerHTML = linkify(res.output || '');
 }
 
 async function runGitAction(action) {
@@ -3119,11 +3172,103 @@ const server = http.createServer(async (req, res) => {
 
     if (body.action === 'info') {
       cmd = 'git status -s && echo "--- Recent Commits ---" && git log -n 5 --oneline 2>/dev/null || true';
+    } else if (body.action === 'gh-login') {
+      try {
+        execSync('gh --version', { stdio: 'ignore' });
+      } catch (e) {
+        return sendJson(res, 200, {
+          ok: false,
+          output: 'ℹ️ เครื่องนี้ยังไม่ได้ติดตั้ง GitHub CLI (gh)\n• คุณสามารถกดปุ่ม "🔗 สร้าง Token GitHub" ด้านบนเพื่อสร้าง Token แล้ววางในช่องด้านล่าง หรือติดตั้ง gh ด้วยคำสั่ง: sudo apt install gh -y'
+        });
+      }
+      global._ghLoginState = { output: '⏳ กำลังเริ่มต้น GitHub Login...\n', done: false, gitAuth: null };
+      const ghProc = spawn('gh', ['auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web'], {
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+      ghProc.stdin.write('\n');
+      const onData = (c) => {
+        global._ghLoginState.output += c.toString();
+      };
+      ghProc.stdout.on('data', onData);
+      ghProc.stderr.on('data', onData);
+      ghProc.on('close', (code) => {
+        if (code === 0) {
+          try {
+            const tok = execSync('gh auth token', { encoding: 'utf8' }).trim();
+            const user = execSync('gh api user --jq .login', { encoding: 'utf8' }).trim();
+            const email = `${user}@users.noreply.github.com`;
+            appConfig.gitAuth = { username: user, email, token: tok };
+            saveConfig(appConfig);
+            execSync(`git config --global user.name "${user}" && git config --global user.email "${email}" && gh auth setup-git`);
+            global._ghLoginState.gitAuth = appConfig.gitAuth;
+            global._ghLoginState.output += `\n✅ เข้าสู่ระบบ GitHub สำเร็จ! บัญชี: ${user} (ผูกกับ Git ของทั้งเครื่องเรียบร้อยแล้ว)`;
+          } catch (e) {
+            global._ghLoginState.output += '\n✅ Login สำเร็จแล้ว';
+          }
+        } else {
+          global._ghLoginState.output += '\n❌ การเข้าสู่ระบบถูกยกเลิกหรือหมดเวลา';
+        }
+        global._ghLoginState.done = true;
+      });
+      await new Promise((r) => setTimeout(r, 1200));
+      return sendJson(res, 200, { ok: true, pollLogin: true, output: global._ghLoginState.output });
+    } else if (body.action === 'gh-login-status') {
+      const st = global._ghLoginState || { output: '', done: true, gitAuth: null };
+      return sendJson(res, 200, { ok: true, ...st });
     } else if (body.action === 'config-user') {
+      let resolvedUser = gAuth.username;
+      let resolvedEmail = gAuth.email;
+      if (gAuth.token && (!resolvedUser || !resolvedEmail)) {
+        try {
+          const isGitLab = gAuth.token.startsWith('glpat-');
+          const apiUrl = isGitLab ? 'https://gitlab.com/api/v4/user' : 'https://api.github.com/user';
+          const info = await new Promise((resolve) => {
+            const r = https.get(
+              apiUrl,
+              { headers: { 'User-Agent': 'DevLauncher-Pro', Authorization: `Bearer ${gAuth.token}` }, timeout: 5000 },
+              (resp) => {
+                let d = '';
+                resp.on('data', (c) => (d += c.toString()));
+                resp.on('end', () => resolve(resp.statusCode === 200 ? JSON.parse(d) : null));
+              }
+            );
+            r.on('error', () => resolve(null));
+          });
+          if (info) {
+            resolvedUser = resolvedUser || info.login || info.username || '';
+            resolvedEmail = resolvedEmail || info.email || (resolvedUser ? `${resolvedUser}@users.noreply.github.com` : '');
+            appConfig.gitAuth = { ...gAuth, username: resolvedUser, email: resolvedEmail };
+            saveConfig(appConfig);
+          }
+        } catch (e) {}
+      }
+
       const cmds = [];
-      if (gAuth.username) cmds.push(`git config user.name "${gAuth.username.replace(/"/g, '')}"`);
-      if (gAuth.email) cmds.push(`git config user.email "${gAuth.email.replace(/"/g, '')}"`);
-      cmd = cmds.length ? cmds.join(' && ') + ' && echo "✅ บันทึกบัญชี Git เรียบร้อย"' : 'echo "✅ บันทึก Token เรียบร้อย"';
+      if (resolvedUser) cmds.push(`git config --global user.name "${resolvedUser.replace(/"/g, '')}"`);
+      if (resolvedEmail) cmds.push(`git config --global user.email "${resolvedEmail.replace(/"/g, '')}"`);
+      if (gAuth.token) {
+        try {
+          const credPath = path.join(os.homedir(), '.git-credentials');
+          const uName = encodeURIComponent(resolvedUser || 'oauth2');
+          const uTok = encodeURIComponent(gAuth.token);
+          const host = gAuth.token.startsWith('glpat-') ? 'gitlab.com' : 'github.com';
+          const line = `https://${uName}:${uTok}@${host}`;
+          let existing = fs.existsSync(credPath) ? fs.readFileSync(credPath, 'utf8') : '';
+          const filtered = existing.split('\n').filter((l) => l && !l.includes(`@${host}`));
+          filtered.push(line);
+          fs.writeFileSync(credPath, filtered.join('\n') + '\n', { mode: 0o600 });
+          cmds.push('git config --global credential.helper store');
+        } catch (e) {}
+      }
+      const runStr = cmds.length ? cmds.join(' && ') + ' && echo "✅ บันทึกและผูกบัญชี Git กับทั้งเครื่องเรียบร้อย (พร้อมใช้งาน git push/pull ใน Terminal ทันที)"' : 'echo "✅ บันทึกการตั้งค่าเรียบร้อย"';
+      exec(runStr, { cwd }, (err, stdout, stderr) => {
+        sendJson(res, 200, {
+          ok: !err,
+          gitAuth: appConfig.gitAuth,
+          output: sanitizeGitOutput((stdout || '') + (stderr || ''), gAuth.token)
+        });
+      });
+      return;
     } else if (body.action === 'pull') {
       let origin = '';
       try {
@@ -3145,6 +3290,69 @@ const server = http.createServer(async (req, res) => {
     } else if (body.action === 'clone') {
       const authUrl = buildAuthenticatedGitUrl(body.repoUrl, gAuth);
       cmd = `git clone "${authUrl}"`;
+    } else if (body.action === 'test-conn') {
+      const logs = [];
+      let targetUrl = (body.repoUrl || '').trim();
+      if (!targetUrl) {
+        try {
+          targetUrl = execSync('git remote get-url origin', { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+        } catch (e) {}
+      }
+
+      if (gAuth.token) {
+        try {
+          const isGitLab = targetUrl.includes('gitlab.com') || gAuth.token.startsWith('glpat-');
+          const apiUrl = isGitLab ? 'https://gitlab.com/api/v4/user' : 'https://api.github.com/user';
+          const apiRes = await new Promise((resolve) => {
+            const r = https.get(
+              apiUrl,
+              {
+                headers: {
+                  'User-Agent': 'DevLauncher-Pro',
+                  Authorization: `Bearer ${gAuth.token}`,
+                  Accept: 'application/json'
+                },
+                timeout: 6000
+              },
+              (resp) => {
+                let d = '';
+                resp.on('data', (c) => (d += c.toString()));
+                resp.on('end', () => resolve({ status: resp.statusCode, data: d }));
+              }
+            );
+            r.on('error', (e) => resolve({ status: 0, error: e.message }));
+            r.on('timeout', () => { r.destroy(); resolve({ status: 0, error: 'Timeout' }); });
+          });
+
+          if (apiRes.status === 200) {
+            const u = JSON.parse(apiRes.data);
+            logs.push(`✅ ยืนยันตัวตน Token สำเร็จ! บัญชี: ${u.login || u.username || u.name} (${isGitLab ? 'GitLab' : 'GitHub'})`);
+          } else {
+            logs.push(`❌ ตรวจสอบ Token ไม่ผ่าน (HTTP ${apiRes.status || 'ERR'}): Token อาจหมดอายุหรือไม่ถูกต้อง`);
+          }
+        } catch (e) {
+          logs.push(`⚠️ ไม่สามารถตรวจสอบ Token ผ่าน API ได้: ${e.message}`);
+        }
+      } else {
+        logs.push('ℹ️ ยังไม่ได้กรอก Personal Access Token (จะทดสอบด้วยสิทธิ์ Git ในเครื่องแทน)');
+      }
+
+      if (targetUrl) {
+        const authUrl = buildAuthenticatedGitUrl(targetUrl, gAuth);
+        exec(`git ls-remote "${authUrl}" HEAD`, { cwd, timeout: 10000 }, (err, stdout, stderr) => {
+          if (!err) {
+            logs.push(`✅ เชื่อมต่อ Repository สำเร็จ! (${targetUrl})\n   HEAD: ${(stdout || '').trim().split(/\s+/)[0] || 'OK'}`);
+          } else {
+            const errMsg = sanitizeGitOutput((stderr || err.message || '').trim(), gAuth.token);
+            logs.push(`❌ เชื่อมต่อ Repository ไม่สำเร็จ (${targetUrl}):\n${errMsg}`);
+          }
+          sendJson(res, 200, { ok: !err, output: logs.join('\n\n') });
+        });
+      } else {
+        logs.push('ℹ️ โฟลเดอร์นี้ยังไม่ได้ผูก Git Remote (origin) — หากต้องการทดสอบเจาะจง Repo ให้วาง URL ในช่อง Clone แล้วกดทดสอบอีกครั้ง');
+        sendJson(res, 200, { ok: true, output: logs.join('\n\n') });
+      }
+      return;
     }
 
     exec(cmd, { cwd }, (err, stdout, stderr) => {
